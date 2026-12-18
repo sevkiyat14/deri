@@ -96,6 +96,7 @@ export function buildReceteOzeti({ recete: receteArg, deriKg, parti, chemicals, 
       ${m2 ? `<tr><th>Beklenen m²</th><td><b>${beklenenM2(parti, recete)} m²</b></td><th>m² / 100 kg</th><td>${recete.tahminiM2} m²</td></tr>` : ""}
       <tr><th>Deri Kodu</th><td>${e(parti.deriKod || "—")}</td><th>Kalınlık</th><td>${e(kalinlikAraligi(parti.kalinlik) || "—")}</td></tr>
       <tr><th>Sektör</th><td>${e(parti.sektor || "—")}</td><th>Çift Banyo</th><td>${e(parti.ciftBanyo || "Hayır")}</td></tr>
+      ${parti.satinalmaPartiNo ? `<tr><th>Satınalma Parti No</th><td colspan="3">${e(parti.satinalmaPartiNo)}</td></tr>` : ""}
       <tr><th>Adet</th><td>${e(parti.adet || "—")}</td><th>Renk</th><td>${e(parti.renk || "—")}</td></tr>
       <tr><th>Yöre</th><td>${e(parti.yore || "—")}</td><th>Dolap No</th><td>${e(parti.dolapNo || "—")}</td></tr>
       <tr><th>Teknisyen</th><td>${e(parti.teknisyen || "—")}</td><th>Durum</th><td>${e(parti.durum)}</td></tr>
@@ -149,7 +150,7 @@ export function buildReceteOzetiCSV({ recete: receteArg, deriKg, parti, chemical
       satir("Reçete", `${recete?.ad || "?"} (${recete?.versiyon || ""})`),
       satir("Müşteri", mus ? `${mus.ad} — ${mus.no}` : "—"),
       satir("Fiili Deri (kg)", parti.deriFiiliKg), satir("Kalınlık", kalinlikAraligi(parti.kalinlik) || "—"),
-      satir("Sektör", parti.sektor || "—"), satir("Deri Kodu", parti.deriKod || "—"),
+      satir("Sektör", parti.sektor || "—"), satir("Deri Kodu", parti.deriKod || "—"), satir("Satınalma Parti No", parti.satinalmaPartiNo || "—"),
       satir("Adet", parti.adet || "—"), satir("Renk", parti.renk || "—"),
       satir("Yöre", parti.yore || "—"), satir("Dolap No", parti.dolapNo || "—"),
       satir("Teknisyen", parti.teknisyen || "—"), satir("Durum", parti.durum),

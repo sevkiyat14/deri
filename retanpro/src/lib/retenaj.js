@@ -66,7 +66,7 @@ export function retenajSatiri(p, { recipes, customers }) {
     p.deriFiiliKg ?? "",
     beklenenM2(p, recete) ?? "",
     recete?.urunHat || "",
-    "", // Kromlu Deri Satınalma Parti No — boş bırakılır
+    p.satinalmaPartiNo || "", // Excel'den aktarılır veya parti detayında elle girilir
     p.ciftBanyo || "Hayır",
     mus?.ad || "",
     p.sektor || "",
@@ -74,4 +74,45 @@ export function retenajSatiri(p, { recipes, customers }) {
     p.ciktiTuru || "Bitmiş Deri",
     kalinlikAraligi(p.kalinlik),
   ];
+}
+
+// ─── Satınalma Parti No içe aktarma ──────────────────────────────────────────
+// Kullanıcı Retenaj raporunu Excel'de doldurur → dosyadaki "Retenaj Parti No" ile
+// programdaki partiler eşleştirilir. Yalnızca Satınalma Parti No sütunu okunur.
+const norm = v => String(v ?? "").toLocaleLowerCase("tr").replace(/\s+/g, " ").trim();
+
+export function satinalmaAktarimPlani(satirlar, partiler) {
+  let bas = -1, noSut = -1, saSut = -1;
+  for (let i = 0; i < Math.min(satirlar.length, 15) && bas < 0; i++) {
+    const h = (satirlar[i] || []).map(norm);
+    const sa = h.findIndex(x => x.includes("satınalma") || x.includes("satın alma") || x.includes("satinalma"));
+    const no = h.findIndex((x, j) => j !== sa && (x === "retenaj parti no" || (x.includes("parti no") && !x.includes("satın"))));
+    if (sa >= 0 && no >= 0) { bas = i; noSut = no; saSut = sa; }
+  }
+  if (bas < 0) return { hata: "Dosyada \"Retenaj Parti No\" ve \"Kromlu Deri Satınalma Parti No\" başlıkları bulunamadı." };
+
+  const partiMap = new Map(partiler.map(p => [norm(p.partiNo), p]));
+  const sonuc = new Map(); // partiId → { parti, yeni }
+  const bulunamayan = [], tekrar = [];
+  let bos = 0;
+  for (let i = bas + 1; i < satirlar.length; i++) {
+    const r = satirlar[i] || [];
+    const no = String(r[noSut] ?? "").trim();
+    if (!no) continue;
+    const yeni = String(r[saSut] ?? "").trim();
+    if (!yeni) { bos++; continue; }
+    const p = partiMap.get(norm(no));
+    if (!p) { bulunamayan.push(no); continue; }
+    if (sonuc.has(p.id) && sonuc.get(p.id).yeni !== yeni) tekrar.push(p.partiNo);
+    sonuc.set(p.id, { parti: p, yeni });
+  }
+  const degisiklikler = [];
+  let ayni = 0;
+  for (const { parti, yeni } of sonuc.values()) {
+    const eski = parti.satinalmaPartiNo || "";
+    if (eski === yeni) ayni++;
+    else degisiklikler.push({ partiId: parti.id, partiNo: parti.partiNo, tarih: parti.tarih, eski, yeni });
+  }
+  degisiklikler.sort((a, b) => (a.tarih || "").localeCompare(b.tarih || "") || a.partiNo.localeCompare(b.partiNo));
+  return { degisiklikler, ayni, bos, bulunamayan, tekrar: [...new Set(tekrar)] };
 }

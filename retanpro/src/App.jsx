@@ -6,8 +6,8 @@ import { today, dc, fmt2, fmtTL, round6, newId, safeFileName, escHtml, fmtPara, 
 import { fifoStock, fifoGeriAl, satirLotlari, ureticiAdi, sonrakiPartiNo, partiNoMukerrer } from "./lib/stok.js";
 import { useVeriSenkron } from "./lib/veriSenkron.js";
 import { buildHtmlDoc, buildReceteOzeti, buildReceteOzetiCSV, partiRecetesi } from "./lib/rapor.js";
-import { exportXlsx } from "./lib/xlsx.js";
-import { RETENAJ_SUTUNLARI, retenajSatiri, kalinlikAraligi, beklenenM2, URUN_HATLARI, KALINLIK_ARALIKLARI, SEKTORLER, GIRDI_TURLERI, CIKTI_TURLERI } from "./lib/retenaj.js";
+import { exportXlsx, readXlsx } from "./lib/xlsx.js";
+import { RETENAJ_SUTUNLARI, retenajSatiri, kalinlikAraligi, beklenenM2, URUN_HATLARI, satinalmaAktarimPlani, KALINLIK_ARALIKLARI, SEKTORLER, GIRDI_TURLERI, CIKTI_TURLERI } from "./lib/retenaj.js";
 
 // ─── LOCAL STORAGE HOOK ───────────────────────────────────────────────────────
 
@@ -512,7 +512,9 @@ function PartiSayfasi({ partiler, recipes, chemicals, customers, ro, onNew, onVi
       return (p.partiNo || "").toLowerCase().includes(ql)
         || getRecName(p.receteId).toLowerCase().includes(ql)
         || (mus?.ad || "").toLowerCase().includes(ql)
-        || (mus?.no || "").toLowerCase().includes(ql);
+        || (mus?.no || "").toLowerCase().includes(ql)
+        || (p.satinalmaPartiNo || "").toLowerCase().includes(ql)
+        || (p.deriKod || "").toLowerCase().includes(ql);
     })
     .sort((a, b) => {
       switch (sortKey) {
@@ -532,7 +534,7 @@ function PartiSayfasi({ partiler, recipes, chemicals, customers, ro, onNew, onVi
         {!ro && <button style={s.btnPrimary} onClick={onNew}>+ Yeni Parti</button>}
       </div>
       <div style={{ display: "flex", gap: 10, marginBottom: 14, flexWrap: "wrap", alignItems: "center" }}>
-        <input style={{ ...s.search, flex: "1 1 240px", marginBottom: 0 }} placeholder="Parti no, reçete veya müşteri ara…" value={q} onChange={e => setQ(e.target.value)} />
+        <input style={{ ...s.search, flex: "1 1 240px", marginBottom: 0 }} placeholder="Parti no, reçete, müşteri veya satınalma no ara…" value={q} onChange={e => setQ(e.target.value)} />
         <select style={{ ...s.input, width: "auto", padding: "9px 12px" }} value={sortKey} onChange={e => setSortKey(e.target.value)}>
           <option value="tarihDesc">Tarih ↓ (yeni → eski)</option>
           <option value="tarihAsc">Tarih ↑ (eski → yeni)</option>
@@ -801,7 +803,7 @@ function TedarikciSayfasi({ suppliers, chemicals, ro, onNew, onEdit, onDelete })
 
 // ─── RAPORLAR + YEDEKLEME ─────────────────────────────────────────────────────
 
-function Raporlar({ chemicals, recipes, partiler, suppliers, customers, onYedekle, onYukle, onPreview }) {
+function Raporlar({ chemicals, recipes, partiler, suppliers, customers, onYedekle, onYukle, onPreview, onSatinalmaAktar }) {
   const [dateRange, setDateRange] = useState({ start: "", end: "" });
   const getSupName = id => suppliers.find(s => s.id === id)?.ad || "—";
 
@@ -911,6 +913,10 @@ function Raporlar({ chemicals, recipes, partiler, suppliers, customers, onYedekl
             <button style={{ ...s.btnSm, padding: "7px 12px" }} onClick={partiExcel}>⬇ Excel</button>
             <button style={{ ...s.btnSm, padding: "7px 12px", background: c.lotBg, color: c.lotText }} onClick={partiHTML}>⬇ HTML</button>
           </div>
+          <label style={{ ...s.btnSm, padding: "7px 12px", marginTop: 8, display: "inline-block", cursor: "pointer", background: c.qtyBg, color: c.qtyText }} title="Doldurduğunuz Retenaj raporundaki Kromlu Deri Satınalma Parti No sütununu partilere aktarır">
+            ⬆ Excel'den Satınalma No Aktar
+            <input type="file" accept=".xlsx" style={{ display: "none" }} data-alan="satinalma-dosya" onChange={e => { const f = e.target.files[0]; if (f) onSatinalmaAktar(f); e.target.value = ""; }} />
+          </label>
         </div>
 
         {/* Tedarikçi */}
@@ -1375,6 +1381,7 @@ function PartiModal({ data, recipes, chemicals, customers, partiler, onSave, onC
   const [notlar,    setNotlar]    = useState("");
   // Deri bilgileri
   const [deriKod,   setDeriKod]   = useState("");
+  const [satinalmaPartiNo, setSatinalmaPartiNo] = useState("");
   const [kalinlik,  setKalinlik]  = useState("");
   const [adet,      setAdet]      = useState("");
   const [renk,      setRenk]      = useState("");
@@ -1479,7 +1486,8 @@ function PartiModal({ data, recipes, chemicals, customers, partiler, onSave, onC
               <datalist id="used-teknisyen">{usedTeknisyen.map(r => <option key={r} value={r} />)}</datalist>
             </div>
           </div>
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 10, marginTop: 6 }}>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr 1fr", gap: 10, marginTop: 6 }}>
+            <div><label style={s.label}>Satınalma Parti No</label><input style={s.input} value={satinalmaPartiNo} onChange={e => setSatinalmaPartiNo(e.target.value)} onKeyDown={enterNext} placeholder="sonra da girilebilir" /></div>
             <div><label style={s.label}>Çift Banyo</label><select style={s.input} value={ciftBanyo} onChange={e => setCiftBanyo(e.target.value)} onKeyDown={enterNext}>{["Hayır", "Evet"].map(x => <option key={x}>{x}</option>)}</select></div>
             <div><label style={s.label}>Girdi Türü</label><select style={s.input} value={girdiTuru} onChange={e => setGirdiTuru(e.target.value)} onKeyDown={enterNext}>{GIRDI_TURLERI.map(x => <option key={x}>{x}</option>)}</select></div>
             <div><label style={s.label}>Çıktı Türü</label><select style={s.input} value={ciktiTuru} onChange={e => setCiktiTuru(e.target.value)} onKeyDown={enterNext}>{CIKTI_TURLERI.map(x => <option key={x}>{x}</option>)}</select></div>
@@ -1519,7 +1527,7 @@ function PartiModal({ data, recipes, chemicals, customers, partiler, onSave, onC
             partiNo: partiNo.trim(), receteId: Number(receteId), musteriId: Number(musteriId) || null, tarih,
             deriFiiliKg: deriFiili, durum, notlar,
             deriKod, kalinlik, adet, renk, yore, dolapNo, teknisyen,
-            sektor, ciftBanyo, girdiTuru, ciktiTuru,
+            sektor, ciftBanyo, girdiTuru, ciktiTuru, satinalmaPartiNo: satinalmaPartiNo.trim(),
             fifoHareketler: []
           })}>▶ Oluştur & Stok Düş</button>
         </div>
@@ -1528,7 +1536,61 @@ function PartiModal({ data, recipes, chemicals, customers, partiler, onSave, onC
   );
 }
 
-function PartiDetayModal({ data, recipes, chemicals, suppliers, customers, onClose, onOzet }) {
+function SatinalmaAktarModal({ plan, onUygula, onClose }) {
+  const { degisiklikler, ayni, bos, bulunamayan, tekrar } = plan;
+  const yeniSay = degisiklikler.filter(d => !d.eski).length;
+  const degisenSay = degisiklikler.length - yeniSay;
+  const kutu = (etiket, deger, renk) => (
+    <div style={{ background: c.chipBg, border: `1px solid ${c.borderSoft}`, borderRadius: 7, padding: "7px 12px" }}>
+      <div style={{ fontSize: 10, color: c.dim, textTransform: "uppercase", marginBottom: 2 }}>{etiket}</div>
+      <div style={{ fontWeight: 800, fontSize: 18, color: renk || c.text }}>{deger}</div>
+    </div>
+  );
+  return (
+    <ModalWrap title="Satınalma Parti No Aktarımı" onClose={onClose} wide>
+      <p style={{ color: c.muted, fontSize: 12, marginBottom: 10 }}>Dosya: <b>{plan.dosya}</b>{plan.sayfa ? <> · Sayfa: <b>{plan.sayfa}</b></> : null}. Yalnızca "Kromlu Deri Satınalma Parti No" sütunu okunur; diğer sütunlar programa aktarılmaz.</p>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(5, 1fr)", gap: 8, marginBottom: 12 }}>
+        {kutu("Yeni yazılacak", yeniSay, c.qtyText)}
+        {kutu("Değişecek", degisenSay, degisenSay ? c.dangerText : undefined)}
+        {kutu("Zaten aynı", ayni)}
+        {kutu("Boş hücre (atlandı)", bos)}
+        {kutu("Programda yok", bulunamayan.length, bulunamayan.length ? c.dangerText : undefined)}
+      </div>
+      {degisenSay > 0 && <div style={{ color: c.dangerText, fontSize: 12, marginBottom: 8 }}>⚠ {degisenSay} partide daha önce farklı bir numara kayıtlı. Aşağıda eski ve yeni değer yan yana gösteriliyor; onaylarsanız yeni değer yazılır.</div>}
+      {tekrar.length > 0 && <div style={{ color: c.dangerText, fontSize: 12, marginBottom: 8 }}>⚠ Dosyada birden fazla satırı olan ve farklı numara girilmiş partiler (son satır kullanıldı): {tekrar.join(", ")}</div>}
+      {bulunamayan.length > 0 && <div style={{ color: c.muted, fontSize: 12, marginBottom: 8 }}>Programda bulunamayan parti numaraları: {bulunamayan.slice(0, 20).join(", ")}{bulunamayan.length > 20 ? ` … ve ${bulunamayan.length - 20} tane daha` : ""}</div>}
+      {degisiklikler.length > 0 ? (
+        <div style={{ ...s.tableWrap, maxHeight: 340, overflowY: "auto" }}>
+          <table style={s.table}>
+            <thead><tr>{["Parti No", "Tarih", "Mevcut", "Yeni"].map(h => <th key={h} style={s.th}>{h}</th>)}</tr></thead>
+            <tbody>
+              {degisiklikler.map(d => (
+                <tr key={d.partiId} style={s.tr}>
+                  <td style={s.td}><span style={s.kodBadge}>{d.partiNo}</span></td>
+                  <td style={s.td}>{d.tarih}</td>
+                  <td style={{ ...s.td, color: d.eski ? c.dangerText : c.dim }}>{d.eski || "—"}</td>
+                  <td style={{ ...s.td, fontWeight: 700, color: c.qtyText }}>{d.yeni}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : <div style={{ color: c.muted, fontSize: 13, padding: "12px 0" }}>Aktarılacak yeni veya değişen numara yok.</div>}
+      <div style={s.mFoot}>
+        <button style={s.btnSecondary} onClick={onClose}>İptal</button>
+        <button style={{ ...s.btnPrimary, ...(degisiklikler.length ? {} : { opacity: 0.5, cursor: "not-allowed" }) }} disabled={!degisiklikler.length} onClick={() => onUygula(degisiklikler)}>
+          {degisiklikler.length} Partiye Kaydet
+        </button>
+      </div>
+    </ModalWrap>
+  );
+}
+
+function PartiDetayModal({ data, recipes, chemicals, suppliers, customers, onClose, onOzet, onSatinalmaKaydet }) {
+  const [saNo, setSaNo]       = useState(data.satinalmaPartiNo || "");
+  const [saKayitli, setSaKayitli] = useState(data.satinalmaPartiNo || "");
+  const saDegisti = saNo.trim() !== saKayitli;
+  const saKaydet = () => { const v = saNo.trim(); onSatinalmaKaydet(data.id, v); setSaNo(v); setSaKayitli(v); };
   const recete   = partiRecetesi(recipes.find(r => r.id === data.receteId), data);
   const mus      = customers.find(x => x.id === data.musteriId);
   const getName  = id => chemicals.find(x => x.id === id)?.ad || "?";
@@ -1566,6 +1628,14 @@ function PartiDetayModal({ data, recipes, chemicals, suppliers, customers, onClo
             <div style={{ fontWeight: 700, fontSize: 13, color: c.text }}>{v}</div>
           </div>
         ))}
+      </div>
+      <div style={{ display: "flex", alignItems: "flex-end", gap: 8, marginBottom: 14, padding: "10px 12px", borderRadius: 8, background: c.subtle, border: `1px solid ${c.borderSoft}` }}>
+        <div style={{ flex: "0 1 320px" }}>
+          <label style={{ ...s.label, marginTop: 0 }}>Kromlu Deri Satınalma Parti No</label>
+          <input style={s.input} value={saNo} onChange={e => setSaNo(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && saDegisti) saKaydet(); }} placeholder="Satınalma parti numarası" data-alan="satinalma-no" />
+        </div>
+        <button style={{ ...s.btnPrimary, ...(saDegisti ? {} : { opacity: 0.5, cursor: "default" }) }} disabled={!saDegisti} onClick={saKaydet}>Kaydet</button>
+        {!saDegisti && saKayitli && <span style={{ color: c.qtyText, fontSize: 12, marginBottom: 10 }}>✓ Kayıtlı</span>}
       </div>
       <div style={s.tableWrap}>
         <table style={s.table}>
@@ -2459,6 +2529,28 @@ export default function App() {
       setConfirm(null);
     }
   );
+  // Satınalma Parti No — parti detayında elle veya Retenaj Excel'inden toplu
+  const satinalmaKaydet = (id, deger) => setPartiler(p => p.map(x => x.id === id ? { ...x, satinalmaPartiNo: deger } : x));
+  const satinalmaAktar = async file => {
+    try {
+      const sayfalar = await readXlsx(await file.arrayBuffer());
+      // Önce "Retenaj" adlı sayfa, sonra diğerleri
+      const sirali = [...sayfalar].sort((a, b) => (b.ad || "").toLocaleLowerCase("tr").includes("retenaj") - (a.ad || "").toLocaleLowerCase("tr").includes("retenaj"));
+      let plan = null;
+      for (const sf of sirali) { plan = satinalmaAktarimPlani(sf.satirlar, partiler); if (!plan.hata) { plan.sayfa = sf.ad; break; } }
+      if (!plan || plan.hata) { alert(plan?.hata || "Dosyada sayfa bulunamadı."); return; }
+      plan.dosya = file.name;
+      setModal({ type: "satinalmaAktar", data: plan });
+    } catch (err) {
+      alert("Excel dosyası okunamadı:\n" + err.message);
+    }
+  };
+  const satinalmaUygula = degisiklikler => {
+    const m = new Map(degisiklikler.map(d => [d.partiId, d.yeni]));
+    setPartiler(p => p.map(x => m.has(x.id) ? { ...x, satinalmaPartiNo: m.get(x.id) } : x));
+    setModal(null);
+    alert(`✓ ${degisiklikler.length} partiye satınalma parti numarası kaydedildi.`);
+  };
   const updatePartiDurum = (id, durum) => setPartiler(p => p.map(x => x.id === id ? { ...x, durum } : x));
 
   // ── CRUD — Kimyasal / Lot
@@ -2644,14 +2736,15 @@ export default function App() {
         />}
         {tab === "musteri"  && <MusteriSayfasi customers={customers} ro={ro} onNew={() => setModal({ type: "musteri" })} onEdit={c => setModal({ type: "musteri", data: c })} onDelete={deleteCustomer} />}
         {tab === "tedarik"  && <TedarikciSayfasi suppliers={suppliers} chemicals={chemicals} ro={ro} onNew={() => setModal({ type: "tedarikci" })} onEdit={sup => setModal({ type: "tedarikci", data: sup })} onDelete={deleteSupplier} />}
-        {tab === "raporlar" && <Raporlar chemicals={chemicals} recipes={recipes} partiler={partiler} suppliers={suppliers} customers={customers} onYedekle={yedekle} onYukle={yukle} onPreview={genericOnizle} />}
+        {tab === "raporlar" && <Raporlar chemicals={chemicals} recipes={recipes} partiler={partiler} suppliers={suppliers} customers={customers} onYedekle={yedekle} onYukle={yukle} onPreview={genericOnizle} onSatinalmaAktar={satinalmaAktar} />}
         {tab === "ayarlar"  && <AyarlarSayfasi themeKey={themeKey} setThemeKey={setThemeKey} fontSizeKey={fontSizeKey} setFontSizeKey={setFontSizeKey} paraBirimi={paraBirimi} setParaBirimi={setParaBirimi} pencereModu={pencereModu} setPencereModu={setPencereModu} onLisansSifirla={lisansSifirla} senkron={senkron} askConfirm={askConfirm} kapatConfirm={() => setConfirm(null)} />}
       </main>
 
       {modal?.type === "recete"      && <ReceteModal      data={modal.data} chemicals={chemicals} onSave={saveRecipe}   onClose={() => setModal(null)} />}
       {modal?.type === "receteDetay" && <ReceteDetayModal data={modal.data} chemicals={chemicals} onOzet={receteOzetiOnizle} onClose={() => setModal(null)} />}
       {modal?.type === "parti"       && <PartiModal       data={modal.data} recipes={recipes} chemicals={chemicals} customers={customers} partiler={partiler} onSave={createParti} onClose={() => setModal(null)} />}
-      {modal?.type === "partiDetay"  && <PartiDetayModal  data={modal.data} recipes={recipes} chemicals={chemicals} suppliers={suppliers} customers={customers} onOzet={partiOzetiOnizle} onClose={() => setModal(null)} />}
+      {modal?.type === "partiDetay"  && <PartiDetayModal  data={modal.data} recipes={recipes} chemicals={chemicals} suppliers={suppliers} customers={customers} onOzet={partiOzetiOnizle} onSatinalmaKaydet={satinalmaKaydet} onClose={() => setModal(null)} />}
+      {modal?.type === "satinalmaAktar" && <SatinalmaAktarModal plan={modal.data} onUygula={satinalmaUygula} onClose={() => setModal(null)} />}
       {modal?.type === "kimyasal"    && <KimyasalModal    data={modal.data} suppliers={suppliers} onSave={saveChemical} onClose={() => setModal(null)} />}
       {modal?.type === "lot"         && <LotEkleModal     data={modal.data} editLot={modal.editLot} onSave={saveLot} onClose={() => setModal(null)} />}
       {modal?.type === "musteri"     && <MusteriModal     data={modal.data} onSave={saveCustomer} onClose={() => setModal(null)} />}

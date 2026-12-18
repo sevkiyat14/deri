@@ -150,3 +150,101 @@ export function exportXlsx(dosyaAdi, tanim) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
+
+// ─── .XLSX OKUYUCU (kütüphanesiz) ────────────────────────────────────────────
+// Excel'de düzenlenip kaydedilen dosyayı okur → [{ ad, satirlar: [[hücre, ...], ...] }]
+// Hücre değerleri metin olarak döner (sayılar "4228", boş hücre "").
+
+const u16 = (b, o) => b[o] | (b[o + 1] << 8);
+const u32 = (b, o) => (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)) >>> 0;
+
+async function zipAc(buf) {
+  const b = new Uint8Array(buf);
+  if (u32(b, 0) !== 0x04034b50) throw new Error("Dosya .xlsx biçiminde değil. Excel'de \"Farklı Kaydet → Excel Çalışma Kitabı (.xlsx)\" ile kaydedin.");
+  // Merkezi dizin sonu (EOCD) — sondan geriye ara
+  let eocd = -1;
+  for (let i = b.length - 22; i >= Math.max(0, b.length - 65557); i--) if (u32(b, i) === 0x06054b50) { eocd = i; break; }
+  if (eocd < 0) throw new Error("Dosya bozuk (zip dizini bulunamadı).");
+  const adet = u16(b, eocd + 10);
+  let o = u32(b, eocd + 16);
+  const dosyalar = {};
+  const dec = new TextDecoder("utf-8");
+  for (let k = 0; k < adet; k++) {
+    if (u32(b, o) !== 0x02014b50) throw new Error("Dosya bozuk (zip kaydı).");
+    const yontem = u16(b, o + 10), boyut = u32(b, o + 20);
+    const adUz = u16(b, o + 28), ekUz = u16(b, o + 30), yorumUz = u16(b, o + 32);
+    const yerel = u32(b, o + 42);
+    const ad = dec.decode(b.subarray(o + 46, o + 46 + adUz));
+    dosyalar[ad.replace(/^\//, "")] = { yontem, boyut, yerel };
+    o += 46 + adUz + ekUz + yorumUz;
+  }
+  const oku = async ad => {
+    const d = dosyalar[ad];
+    if (!d) return null;
+    const bas = d.yerel + 30 + u16(b, d.yerel + 26) + u16(b, d.yerel + 28);
+    const ham = b.subarray(bas, bas + d.boyut);
+    if (d.yontem === 0) return dec.decode(ham);
+    if (d.yontem !== 8) throw new Error("Desteklenmeyen sıkıştırma yöntemi: " + d.yontem);
+    const akis = new Blob([ham]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
+    return dec.decode(await new Response(akis).arrayBuffer());
+  };
+  return { oku, adlar: Object.keys(dosyalar) };
+}
+
+const xmlCoz = s => s
+  .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16)))
+  .replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(+d))
+  .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, "&");
+
+// Etiket öneklerini kaldır (<x:c> → <c>) — bazı programlar böyle yazar
+const onekSil = x => x.replace(/<(\/?)[A-Za-z_][\w.-]*:/g, "<$1");
+const attr = (s, ad) => { const m = new RegExp(`\\b${ad}="([^"]*)"`).exec(s); return m ? xmlCoz(m[1]) : null; };
+const metinler = x => [...x.replace(/<rPh\b[\s\S]*?<\/rPh>/g, "").matchAll(/<t\b[^>]*>([\s\S]*?)<\/t>/g)].map(m => xmlCoz(m[1])).join("");
+const sutunNo = ref => { let n = 0; for (const ch of ref.replace(/\d+$/, "")) n = n * 26 + ch.charCodeAt(0) - 64; return n - 1; };
+
+export async function readXlsx(buf) {
+  const zip = await zipAc(buf);
+  const wbXml = onekSil(await zip.oku("xl/workbook.xml") || "");
+  if (!wbXml) throw new Error("Excel çalışma kitabı bulunamadı.");
+  const relsXml = onekSil(await zip.oku("xl/_rels/workbook.xml.rels") || "");
+  const hedef = {};
+  for (const m of relsXml.matchAll(/<Relationship\b([^>]*)\/?>/g)) hedef[attr(m[1], "Id")] = attr(m[1], "Target");
+
+  const ssXml = onekSil(await zip.oku("xl/sharedStrings.xml") || "");
+  const ortak = [...ssXml.matchAll(/<si\b[^>]*>([\s\S]*?)<\/si>/g)].map(m => metinler(m[1]));
+
+  const sayfalar = [];
+  for (const m of wbXml.matchAll(/<sheet\b([^>]*)\/?>/g)) {
+    const ad = attr(m[1], "name");
+    let yol = hedef[attr(m[1], "r:id")] || "";
+    yol = yol.startsWith("/") ? yol.slice(1) : "xl/" + yol.replace(/^\.\//, "");
+    const x = onekSil(await zip.oku(yol) || "");
+    const satirlar = [];
+    let sonrakiSatir = 0;
+    for (const r of x.matchAll(/<row\b([^>]*?)(?:\/>|>([\s\S]*?)<\/row>)/g)) {
+      const rNo = attr(r[1], "r");
+      const si = rNo ? +rNo - 1 : sonrakiSatir;
+      sonrakiSatir = si + 1;
+      const satir = [];
+      let sonrakiSutun = 0;
+      for (const c of (r[2] || "").matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
+        const ref = attr(c[1], "r");
+        const ci = ref ? sutunNo(ref) : sonrakiSutun;
+        sonrakiSutun = ci + 1;
+        const tip = attr(c[1], "t");
+        const ic = c[2] || "";
+        const v = /<v\b[^>]*>([\s\S]*?)<\/v>/.exec(ic);
+        let deger = "";
+        if (tip === "s") deger = v ? ortak[+v[1]] ?? "" : "";
+        else if (tip === "inlineStr") deger = metinler(ic);
+        else if (v) deger = xmlCoz(v[1]);
+        while (satir.length < ci) satir.push("");
+        satir[ci] = deger;
+      }
+      satirlar[si] = satir;
+    }
+    for (let i = 0; i < satirlar.length; i++) if (!satirlar[i]) satirlar[i] = [];
+    sayfalar.push({ ad, satirlar });
+  }
+  return sayfalar;
+}
