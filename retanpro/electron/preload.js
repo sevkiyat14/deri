@@ -1,0 +1,34 @@
+const { contextBridge, ipcRenderer } = require('electron')
+
+contextBridge.exposeInMainWorld('retanpro', {
+  // Parti dosyalarını (HTML + CSV) Belgeler/RetanPro/Partiler/ klasörüne kaydet
+  savePartiFiles: (partiNo, html, csv) => ipcRenderer.invoke('save-parti-files', { partiNo, html, csv }),
+
+  // Günlük otomatik yedek
+  saveBackup: (filename, json) => ipcRenderer.invoke('save-backup', { filename, json }),
+
+  // Parti klasörünü gezginde aç
+  openPartiFolder: () => ipcRenderer.invoke('open-parti-folder'),
+
+  // Yedek klasörünü gezginde aç
+  openBackupFolder: () => ipcRenderer.invoke('open-backup-folder'),
+
+  // Klasör yolunu öğren
+  getPartiFolder: () => ipcRenderer.invoke('get-parti-folder'),
+
+  // Pencere modu (normal / maximize / fullscreen)
+  setWindowMode: (mode) => ipcRenderer.invoke('set-window-mode', mode),
+
+  // Ortak veri dosyası (Google Drive klasörü)
+  veriDurum:        () => ipcRenderer.invoke('veri-durum'),
+  veriKlasorSec:    () => ipcRenderer.invoke('veri-klasor-sec'),
+  veriKlasorKaldir: () => ipcRenderer.invoke('veri-klasor-kaldir'),
+  veriOku:          () => ipcRenderer.invoke('veri-oku'),
+  veriYaz:          (json, beklenenRev, zorla = false) => ipcRenderer.invoke('veri-yaz', { json, beklenenRev, zorla }),
+  onVeriDisaridanDegisti: (cb) => {
+    const fn = (_, bilgi) => cb(bilgi)
+    ipcRenderer.on('veri-disaridan-degisti', fn)
+    return () => ipcRenderer.removeListener('veri-disaridan-degisti', fn)
+  },
+})
+

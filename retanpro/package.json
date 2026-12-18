@@ -1,0 +1,45 @@
+{
+  "name": "retanpro",
+  "version": "1.0.0",
+  "description": "RetanPro — Tabakhane Retenaj Yönetim Sistemi",
+  "main": "electron/main.js",
+  "scripts": {
+    "dev": "concurrently \"vite\" \"wait-on http://localhost:5173 && cross-env NODE_ENV=development electron .\"",
+    "build": "vite build",
+    "dist": "npm run build && electron-builder --win",
+    "preview": "vite preview"
+  },
+  "build": {
+    "appId": "com.retanpro.app",
+    "productName": "RetanPro",
+    "copyright": "Copyright © 2025 RetanPro",
+    "win": {
+      "target": [{ "target": "nsis", "arch": ["x64"] }],
+      "icon": "public/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "RetanPro",
+      "installerLanguages": ["tr_TR", "en_US"],
+      "language": "1055"
+    },
+    "files": ["dist/**/*", "electron/**/*", "package.json"],
+    "directories": { "output": "release" }
+  },
+  "dependencies": {
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.2.0",
+    "concurrently": "^8.2.0",
+    "cross-env": "^7.0.3",
+    "electron": "^28.2.0",
+    "electron-builder": "^24.9.1",
+    "vite": "^5.0.12",
+    "wait-on": "^7.2.0"
+  }
+}
