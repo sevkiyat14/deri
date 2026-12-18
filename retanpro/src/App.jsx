@@ -2,10 +2,12 @@ import React, { useState, useEffect, useCallback } from "react";
 
 import { DEMO_CUSTOMERS, DEMO_SUPPLIERS, DEMO_CHEMICALS, DEMO_RECIPES, DEMO_PARTILER } from "./data/demo.js";
 import { checkLicense } from "./lib/lisans.js";
-import { today, dc, fmt2, fmtTL, round6, newId, safeFileName, fmtPara, fmtParaMix, hesaplaMaliyetByCurrency } from "./lib/format.js";
+import { today, dc, fmt2, fmtTL, round6, newId, safeFileName, escHtml, fmtPara, fmtParaMix, hesaplaMaliyetByCurrency } from "./lib/format.js";
 import { fifoStock, fifoGeriAl, satirLotlari, ureticiAdi, sonrakiPartiNo, partiNoMukerrer } from "./lib/stok.js";
 import { useVeriSenkron } from "./lib/veriSenkron.js";
-import { buildHtmlDoc, buildReceteOzeti, buildReceteOzetiCSV, exportExcel, partiRecetesi } from "./lib/rapor.js";
+import { buildHtmlDoc, buildReceteOzeti, buildReceteOzetiCSV, partiRecetesi } from "./lib/rapor.js";
+import { exportXlsx } from "./lib/xlsx.js";
+import { RETENAJ_SUTUNLARI, retenajSatiri, kalinlikAraligi, beklenenM2, KALINLIK_ARALIKLARI, SEKTORLER, GIRDI_TURLERI, CIKTI_TURLERI } from "./lib/retenaj.js";
 
 // ─── LOCAL STORAGE HOOK ───────────────────────────────────────────────────────
 
@@ -801,61 +803,53 @@ function TedarikciSayfasi({ suppliers, chemicals, ro, onNew, onEdit, onDelete })
 
 function Raporlar({ chemicals, recipes, partiler, suppliers, customers, onYedekle, onYukle, onPreview }) {
   const [dateRange, setDateRange] = useState({ start: "", end: "" });
-  const [partiM2, setPartiM2] = useState(false);
-  const getRecName = id => recipes.find(r => r.id === id)?.ad || "?";
   const getSupName = id => suppliers.find(s => s.id === id)?.ad || "—";
-  const getMusteri = id => customers.find(c => c.id === id);
-  const getRecipe  = id => recipes.find(r => r.id === id);
 
   // Stok
-  const stokExcel = () => {
-    const headers = ["Kod","Ad","Stok","Min","Birim","Fiyat","Para Birimi","Tedarikçi","Durum"];
-    const rows = chemicals.map(ch => [ch.kod, ch.ad, ch.stok, ch.minStok, ch.birim, ch.birimFiyat ?? "", ch.paraBirimi || "USD", getSupName(ch.tedarikciId), ch.stok <= ch.minStok ? "KRİTİK" : "Normal"]);
-    exportExcel("stok-raporu.xls", "Stok", headers, rows);
-  };
+  const stokExcel = () => exportXlsx("stok-raporu.xlsx", {
+    sayfaAdi: "Stok",
+    sutunlar: [
+      { baslik: "Kod", genislik: 12 }, { baslik: "Ad", genislik: 28 }, { baslik: "Stok", genislik: 10, tip: "sayi" },
+      { baslik: "Min", genislik: 9, tip: "sayi" }, { baslik: "Birim", genislik: 7 }, { baslik: "Fiyat", genislik: 10, tip: "sayi" },
+      { baslik: "Para Birimi", genislik: 9 }, { baslik: "Tedarikçi", genislik: 24 }, { baslik: "Durum", genislik: 10 },
+    ],
+    satirlar: chemicals.map(ch => [ch.kod, ch.ad, Math.round(ch.stok * 100) / 100, ch.minStok, ch.birim, ch.birimFiyat ?? "", ch.paraBirimi || "USD", getSupName(ch.tedarikciId), ch.minStok > 0 && ch.stok <= ch.minStok ? "KRİTİK" : "Normal"]),
+  });
   const stokHTML = () => onPreview("Stok Raporu",
     `<h1>Stok Raporu — ${chemicals.length} kimyasal</h1>
      <table class="basic"><thead><tr><th>Kod</th><th>Ad</th><th>Stok</th><th>Min</th><th>Birim</th><th>Fiyat</th><th>Tedarikçi</th><th>Durum</th></tr></thead>
      <tbody>${chemicals.map(ch => `<tr><td>${ch.kod}</td><td><b>${ch.ad}</b></td><td>${fmt2(ch.stok)}</td><td>${fmt2(ch.minStok)}</td><td>${ch.birim}</td><td>${ch.birimFiyat != null ? fmtPara(ch.birimFiyat, ch.paraBirimi || "USD") : "—"}</td><td>${getSupName(ch.tedarikciId)}</td><td style="color:${ch.stok <= ch.minStok ? "#dc2626" : "#16a34a"}">${ch.stok <= ch.minStok ? "⚠ KRİTİK" : "✓ Normal"}</td></tr>`).join("")}</tbody></table>`);
 
-  // Parti — tarih aralığı filtresiyle
+  // Retenaj raporu — "Tedarik ve Üretim.xlsx" Retenaj sayfası düzeninde (eskiden yeniye)
   const filterPartiler = () => {
-    let out = [...partiler];
+    let out = partiler.filter(p => p.durum !== "İptal");
     if (dateRange.start) out = out.filter(p => p.tarih >= dateRange.start);
     if (dateRange.end)   out = out.filter(p => p.tarih <= dateRange.end);
-    return out.sort((a, b) => b.tarih.localeCompare(a.tarih));
+    return out.sort((a, b) => a.tarih.localeCompare(b.tarih) || (a.partiNo || "").localeCompare(b.partiNo || ""));
   };
+  const retenajSatirlari = () => filterPartiler().map(p => retenajSatiri(p, { recipes, customers }));
+  const aralikAdi = () => `${dateRange.start || "tum"}_${dateRange.end || "tum"}`;
 
-  const partiExcel = () => {
-    const liste = filterPartiler();
-    const baseHeaders = ["Parti No","Tarih","Reçete","Müşteri No","Müşteri","Deri (kg)","Durum","Notlar"];
-    const headers = partiM2 ? [...baseHeaders, "Tahmini m²"] : baseHeaders;
-    const rows = liste.map(p => {
-      const m = getMusteri(p.musteriId);
-      const rec = getRecipe(p.receteId);
-      const base = [p.partiNo, p.tarih, getRecName(p.receteId), m?.no || "", m?.ad || "", p.deriFiiliKg, p.durum, p.notlar || ""];
-      if (partiM2 && rec?.tahminiM2) base.push(parseFloat(fmt2(rec.tahminiM2 * p.deriFiiliKg / 100)));
-      else if (partiM2) base.push("");
-      return base;
-    });
-    const tarih = `${dateRange.start || "tüm"}_${dateRange.end || "tüm"}`;
-    exportExcel(`parti-raporu_${tarih}.xls`, "Partiler", headers, rows);
-  };
+  const partiExcel = () => exportXlsx(`retenaj-raporu_${aralikAdi()}.xlsx`, {
+    sayfaAdi: "Retenaj", sutunlar: RETENAJ_SUTUNLARI, satirlar: retenajSatirlari(),
+  });
 
   const partiHTML = () => {
-    const liste = filterPartiler();
+    const satirlar = retenajSatirlari();
     const aralik = dateRange.start || dateRange.end ? `<p style="color:#64748b;font-size:12px">Tarih aralığı: <b>${dateRange.start || "—"}</b> ile <b>${dateRange.end || "—"}</b> arası</p>` : "";
-    const m2Th = partiM2 ? "<th>Tahmini m²</th>" : "";
-    onPreview("Parti Raporu",
-      `<h1>Parti Raporu — ${liste.length} parti</h1>
+    const hucre = (v, i) => {
+      if (v === "" || v == null) return "<td></td>";
+      if (RETENAJ_SUTUNLARI[i].tip === "tarih") return `<td>${String(v).split("-").reverse().join(".")}</td>`;
+      if (RETENAJ_SUTUNLARI[i].tip === "sayi") return `<td style="text-align:right">${Number(v).toLocaleString("tr-TR")}</td>`;
+      return `<td>${escHtml(v)}</td>`;
+    };
+    const toplam = i => satirlar.reduce((a, r) => a + (Number(r[i]) || 0), 0).toLocaleString("tr-TR");
+    onPreview("Retenaj Raporu",
+      `<style>@page { size: A4 landscape; margin: 8mm; }</style><h1>Retenaj Raporu — ${satirlar.length} parti</h1>
        ${aralik}
-       <table class="basic"><thead><tr><th>Parti No</th><th>Tarih</th><th>Reçete</th><th>Müşteri</th><th>Deri</th>${m2Th}<th>Durum</th></tr></thead>
-       <tbody>${liste.map(p => {
-         const m = getMusteri(p.musteriId);
-         const rec = getRecipe(p.receteId);
-         const m2Td = partiM2 ? `<td>${rec?.tahminiM2 ? fmt2(rec.tahminiM2 * p.deriFiiliKg / 100) + " m²" : "—"}</td>` : "";
-         return `<tr><td><b>${p.partiNo}</b></td><td>${p.tarih}</td><td>${getRecName(p.receteId)}</td><td>${m ? m.ad : "—"}</td><td>${p.deriFiiliKg} kg</td>${m2Td}<td>${p.durum}</td></tr>`;
-       }).join("")}</tbody></table>`);
+       <table class="retenaj"><thead><tr>${RETENAJ_SUTUNLARI.map(s => `<th>${escHtml(s.baslik).replace("\n", "<br/>")}</th>`).join("")}</tr></thead>
+       <tbody>${satirlar.map(r => `<tr>${r.map(hucre).join("")}</tr>`).join("")}</tbody>
+       <tfoot><tr><td colspan="2"><b>TOPLAM</b></td><td style="text-align:right"><b>${toplam(2)}</b></td><td style="text-align:right"><b>${toplam(3)}</b></td><td style="text-align:right"><b>${toplam(4)}</b></td><td colspan="8"></td></tr></tfoot></table>`);
   };
 
   return (
@@ -899,8 +893,8 @@ function Raporlar({ chemicals, recipes, partiler, suppliers, customers, onYedekl
           <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 10 }}>
             <div style={{ width: 40, height: 40, borderRadius: 9, background: c.pctBg, color: c.pctText, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 19 }}>⚙</div>
             <div>
-              <h3 style={{ color: c.text, fontSize: 14, fontWeight: 700 }}>Parti Raporu</h3>
-              <p style={{ color: c.dim, fontSize: 11, marginTop: 2 }}>Tarih aralığına göre</p>
+              <h3 style={{ color: c.text, fontSize: 14, fontWeight: 700 }}>Retenaj Raporu</h3>
+              <p style={{ color: c.dim, fontSize: 11, marginTop: 2 }}>Tedarik ve Üretim tablosu düzeninde, tarih aralığına göre</p>
             </div>
           </div>
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 10 }}>
@@ -912,10 +906,6 @@ function Raporlar({ chemicals, recipes, partiler, suppliers, customers, onYedekl
               <label style={{ ...s.label, marginTop: 0 }}>Bitiş</label>
               <input style={{ ...s.input, fontSize: 12, padding: "6px 9px" }} type="date" value={dateRange.end} onChange={e => setDateRange(p => ({ ...p, end: e.target.value }))} />
             </div>
-          </div>
-          <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
-            <input type="checkbox" id="chkM2" checked={partiM2} onChange={e => setPartiM2(e.target.checked)} />
-            <label htmlFor="chkM2" style={{ color: c.muted, fontSize: 12, cursor: "pointer" }}>Tahmini m² bilgisini ekle</label>
           </div>
           <div style={{ display: "flex", gap: 8 }}>
             <button style={{ ...s.btnSm, padding: "7px 12px" }} onClick={partiExcel}>⬇ Excel</button>
@@ -1170,8 +1160,8 @@ function ReceteModal({ data, chemicals, onSave, onClose }) {
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 10 }}>
         <div><label style={s.label}>Deri Baz (kg)</label><input style={s.input} type="number" value={f.deriBazKg} onChange={e => recalc(Number(e.target.value))} /></div>
         <div>
-          <label style={s.label}>Tahmini m² (100 kg ham)</label>
-          <input style={s.input} type="number" step="0.1" min="0" value={f.tahminiM2 ?? ""} onChange={e => set("tahminiM2", e.target.value === "" ? null : parseFloat(e.target.value))} placeholder="ör. 18.5" />
+          <label style={s.label}>Beklenen m² (100 kg için)</label>
+          <input style={s.input} type="number" step="0.1" min="0" value={f.tahminiM2 ?? ""} onChange={e => set("tahminiM2", e.target.value === "" ? null : parseFloat(e.target.value))} placeholder="ör. 66" title="100 kg kromlu deriden çıkması beklenen bitmiş deri yüzey alanı" />
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 28 }}><input type="checkbox" checked={f.aktif} onChange={e => set("aktif", e.target.checked)} /><label style={{ color: c.muted, fontSize: 14, fontWeight: 600 }}>Aktif</label></div>
       </div>
@@ -1365,6 +1355,16 @@ function PartiModal({ data, recipes, chemicals, customers, partiler, onSave, onC
   const [deriFiili, setDeriFiili] = useState(100);
   const [durum,     setDurum]     = useState("Planlandı");
   const [musteriId, setMusteriId] = useState(customers[0]?.id || 0);
+  // Sektör: müşterinin son partisindeki sektör, yoksa son kullanılan, yoksa Ayakkabı
+  const sektorOner = mId => {
+    const sirali = [...(partiler || [])].filter(p => p.sektor).sort((a, b) => (b.tarih || "").localeCompare(a.tarih || ""));
+    return sirali.find(p => p.musteriId === mId)?.sektor || sirali[0]?.sektor || SEKTORLER[0];
+  };
+  const [sektor,    setSektor]    = useState(() => sektorOner(customers[0]?.id || 0));
+  const musteriDegis = v => { const id = Number(v); setMusteriId(id); setSektor(sektorOner(id)); };
+  const [ciftBanyo, setCiftBanyo] = useState("Hayır");
+  const [girdiTuru, setGirdiTuru] = useState(GIRDI_TURLERI[0]);
+  const [ciktiTuru, setCiktiTuru] = useState(CIKTI_TURLERI[0]);
   const [notlar,    setNotlar]    = useState("");
   // Deri bilgileri
   const [deriKod,   setDeriKod]   = useState("");
@@ -1414,13 +1414,29 @@ function PartiModal({ data, recipes, chemicals, customers, partiler, onSave, onC
         <select style={s.input} value={receteId} onChange={e => setReceteId(Number(e.target.value))} onKeyDown={enterNext}>
           {recipes.map(r => <option key={r.id} value={r.id}>{r.kod} — {r.ad}</option>)}
         </select>
-        <label style={s.label}>Müşteri</label>
-        <select style={s.input} value={musteriId} onChange={e => setMusteriId(Number(e.target.value))} onKeyDown={enterNext}>
-          <option value={0}>— Müşteri seçin —</option>
-          {customers.map(x => <option key={x.id} value={x.id}>{x.no} · {x.ad}</option>)}
-        </select>
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+        <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr", gap: 10 }}>
+          <div>
+            <label style={s.label}>Müşteri</label>
+            <select style={s.input} value={musteriId} onChange={e => musteriDegis(e.target.value)} onKeyDown={enterNext} data-alan="musteri">
+              <option value={0}>— Müşteri seçin —</option>
+              {customers.map(x => <option key={x.id} value={x.id}>{x.no} · {x.ad}</option>)}
+            </select>
+          </div>
+          <div>
+            <label style={s.label}>Sektör</label>
+            <select style={s.input} value={sektor} onChange={e => setSektor(e.target.value)} onKeyDown={enterNext} data-alan="sektor">
+              {(SEKTORLER.includes(sektor) ? SEKTORLER : [...SEKTORLER, sektor]).map(x => <option key={x}>{x}</option>)}
+            </select>
+          </div>
+        </div>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 10 }}>
           <div><label style={s.label}>Fiili Deri (kg)</label><input style={s.input} type="number" value={deriFiili} onChange={e => setDeriFiili(Number(e.target.value))} onKeyDown={enterNext} /></div>
+          <div>
+            <label style={s.label}>Beklenen m²</label>
+            <div style={{ ...s.input, background: c.subtle, color: recete?.tahminiM2 ? c.text : c.dim, fontWeight: 700 }} title="Reçetedeki 'Beklenen m² (100 kg için)' × fiili kg / 100" data-alan="beklenen-m2">
+              {recete?.tahminiM2 && deriFiili > 0 ? `${Math.round(recete.tahminiM2 * deriFiili / 100)} m²` : "reçetede girilmemiş"}
+            </div>
+          </div>
           <div><label style={s.label}>Durum</label><select style={s.input} value={durum} onChange={e => setDurum(e.target.value)} onKeyDown={enterNext}>{["Planlandı", "Devam Ediyor", "Tamamlandı"].map(d => <option key={d}>{d}</option>)}</select></div>
         </div>
 
@@ -1428,8 +1444,14 @@ function PartiModal({ data, recipes, chemicals, customers, partiler, onSave, onC
         <div style={{ marginTop: 10, padding: 12, borderRadius: 8, background: c.subtle, border: `1px solid ${c.borderSoft}` }}>
           <div style={{ fontSize: 12, color: c.accent, fontWeight: 800, letterSpacing: 1, textTransform: "uppercase", marginBottom: 10 }}>▶ DERİ BİLGİLERİ</div>
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr 1fr", gap: 10 }}>
-            <div><label style={s.label}>Deri Kodu</label><input style={s.input} value={deriKod} onChange={e => setDeriKod(e.target.value)} onKeyDown={enterNext} placeholder="örn. D-2025-001" /></div>
-            <div><label style={s.label}>Kalınlık (mm)</label><input style={s.input} type="number" step="0.1" value={kalinlik} onChange={e => setKalinlik(e.target.value)} onKeyDown={enterNext} placeholder="örn. 1.2" /></div>
+            <div><label style={s.label}>Satınalma Parti No</label><input style={s.input} value={deriKod} onChange={e => setDeriKod(e.target.value)} onKeyDown={enterNext} placeholder="kromlu deri parti no" /></div>
+            <div>
+              <label style={s.label}>Kalınlık</label>
+              <select style={s.input} value={kalinlik} onChange={e => setKalinlik(e.target.value)} onKeyDown={enterNext} data-alan="kalinlik">
+                <option value="">— seçin —</option>
+                {KALINLIK_ARALIKLARI.map(k => <option key={k}>{k}</option>)}
+              </select>
+            </div>
             <div><label style={s.label}>Adet</label><input style={s.input} type="number" value={adet} onChange={e => setAdet(e.target.value)} onKeyDown={enterNext} /></div>
             <div>
               <label style={s.label}>Renk</label>
@@ -1449,6 +1471,11 @@ function PartiModal({ data, recipes, chemicals, customers, partiler, onSave, onC
               <input style={s.input} value={teknisyen} onChange={e => setTeknisyen(e.target.value)} onKeyDown={enterNext} list="used-teknisyen" placeholder="Ad Soyad" />
               <datalist id="used-teknisyen">{usedTeknisyen.map(r => <option key={r} value={r} />)}</datalist>
             </div>
+          </div>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 10, marginTop: 6 }}>
+            <div><label style={s.label}>Çift Banyo</label><select style={s.input} value={ciftBanyo} onChange={e => setCiftBanyo(e.target.value)} onKeyDown={enterNext}>{["Hayır", "Evet"].map(x => <option key={x}>{x}</option>)}</select></div>
+            <div><label style={s.label}>Girdi Türü</label><select style={s.input} value={girdiTuru} onChange={e => setGirdiTuru(e.target.value)} onKeyDown={enterNext}>{GIRDI_TURLERI.map(x => <option key={x}>{x}</option>)}</select></div>
+            <div><label style={s.label}>Çıktı Türü</label><select style={s.input} value={ciktiTuru} onChange={e => setCiktiTuru(e.target.value)} onKeyDown={enterNext}>{CIKTI_TURLERI.map(x => <option key={x}>{x}</option>)}</select></div>
           </div>
         </div>
 
@@ -1485,6 +1512,7 @@ function PartiModal({ data, recipes, chemicals, customers, partiler, onSave, onC
             partiNo: partiNo.trim(), receteId: Number(receteId), musteriId: Number(musteriId) || null, tarih,
             deriFiiliKg: deriFiili, durum, notlar,
             deriKod, kalinlik, adet, renk, yore, dolapNo, teknisyen,
+            sektor, ciftBanyo, girdiTuru, ciktiTuru,
             fifoHareketler: []
           })}>▶ Oluştur & Stok Düş</button>
         </div>
@@ -1506,10 +1534,14 @@ function PartiDetayModal({ data, recipes, chemicals, suppliers, customers, onClo
     ["Reçete",      recete?.ad || "?"],
     ["Müşteri",     mus ? `${mus.no} · ${mus.ad}` : "—"],
     ["Tarih",       data.tarih],
+    ["Sektör",      data.sektor || "—"],
     ["Deri",        data.deriFiiliKg + " kg"],
-    ["Deri Kodu",   data.deriKod || "—"],
+    ["Beklenen m²", beklenenM2(data, recete) != null ? `${beklenenM2(data, recete)} m²` : "—"],
+    ["Satınalma Parti No", data.deriKod || "—"],
     ["Durum",       data.durum],
-    ["Kalınlık",    data.kalinlik ? `${data.kalinlik} mm` : "—"],
+    ["Kalınlık",    kalinlikAraligi(data.kalinlik) || "—"],
+    ["Çift Banyo",  data.ciftBanyo || "Hayır"],
+    ["Girdi / Çıktı", `${data.girdiTuru || "Kromlu Deri"} → ${data.ciktiTuru || "Bitmiş Deri"}`],
     ["Adet",        data.adet || "—"],
     ["Renk",        data.renk || "—"],
     ["Yöre",        data.yore || "—"],

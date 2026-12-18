@@ -1,7 +1,9 @@
-// ─── RAPORLAR: HTML (önizleme/yazdırma), CSV (parti klasörü), Excel ─────────
+// ─── RAPORLAR: HTML (önizleme/yazdırma), CSV (parti klasörü) ────────────────
+// Excel (.xlsx) çıktıları: lib/xlsx.js
 
 import { fmt2, escHtml as e } from "./format.js";
 import { satirLotlari, lotEtiketi, ureticiAdi } from "./stok.js";
+import { kalinlikAraligi, beklenenM2 } from "./retenaj.js";
 
 // ─── HTML belge iskeleti (tüm raporlar ortak) ───────────────────────────────
 // scale: font büyütme çarpanı (Ayarlar → yazı boyutu)
@@ -32,6 +34,11 @@ export function buildHtmlDoc(title, body, scale = 1) {
     table.basic th { background: #1e1b4b; color: #fff; padding: 4px 8px; text-align: left; font-size: ${px(11)}px; }
     table.basic td { padding: 3px 8px; border-bottom: 1px solid #e2e8f0; font-size: ${px(11)}px; }
     table.basic tr:nth-child(even) td { background: #f8fafc; }
+    table.retenaj { width: 100%; border-collapse: collapse; margin-top: 4px; }
+    table.retenaj th { background: #4472c4; color: #fff; padding: 4px; text-align: center; vertical-align: middle; font-size: ${px(9.5)}px; border: 1px solid #8ea9db; }
+    table.retenaj td { padding: 3px 4px; border: 1px solid #c9c9c9; font-size: ${px(10)}px; white-space: nowrap; }
+    table.retenaj tr:nth-child(even) td { background: #f2f6fc; }
+    table.retenaj tfoot td { background: #dde6f5 !important; }
   </style></head><body>${body}</body></html>`;
 }
 
@@ -86,8 +93,9 @@ export function buildReceteOzeti({ recete: receteArg, deriKg, parti, chemicals, 
       <tr><th>Parti No</th><td><b>${e(parti.partiNo)}</b></td><th>Tarih</th><td>${e(parti.tarih)}</td></tr>
       <tr><th>Reçete</th><td>${e(recete?.ad || "?")} (${e(recete?.versiyon || "")})</td><th>Kategori</th><td>${e(recete?.kategori || "—")}</td></tr>
       <tr><th>Müşteri</th><td>${mus ? `${e(mus.ad)} — ${e(mus.no)}` : "—"}</td><th>Fiili Deri</th><td><b>${parti.deriFiiliKg} kg</b></td></tr>
-      ${m2 ? `<tr><th>Tahmini m²</th><td><b>${fmt2(recete.tahminiM2 * deriKg / 100)} m²</b></td><th>Baz m²/100 kg</th><td>${recete.tahminiM2} m²</td></tr>` : ""}
-      <tr><th>Deri Kodu</th><td>${e(parti.deriKod || "—")}</td><th>Kalınlık</th><td>${parti.kalinlik ? e(parti.kalinlik) + " mm" : "—"}</td></tr>
+      ${m2 ? `<tr><th>Beklenen m²</th><td><b>${beklenenM2(parti, recete)} m²</b></td><th>m² / 100 kg</th><td>${recete.tahminiM2} m²</td></tr>` : ""}
+      <tr><th>Satınalma Parti No</th><td>${e(parti.deriKod || "—")}</td><th>Kalınlık</th><td>${e(kalinlikAraligi(parti.kalinlik) || "—")}</td></tr>
+      <tr><th>Sektör</th><td>${e(parti.sektor || "—")}</td><th>Çift Banyo</th><td>${e(parti.ciftBanyo || "Hayır")}</td></tr>
       <tr><th>Adet</th><td>${e(parti.adet || "—")}</td><th>Renk</th><td>${e(parti.renk || "—")}</td></tr>
       <tr><th>Yöre</th><td>${e(parti.yore || "—")}</td><th>Dolap No</th><td>${e(parti.dolapNo || "—")}</td></tr>
       <tr><th>Teknisyen</th><td>${e(parti.teknisyen || "—")}</td><th>Durum</th><td>${e(parti.durum)}</td></tr>
@@ -97,7 +105,7 @@ export function buildReceteOzeti({ recete: receteArg, deriKg, parti, chemicals, 
       <tr><th>Reçete Kodu</th><td><b>${e(recete?.kod || "—")}</b></td><th>Versiyon</th><td>${e(recete?.versiyon || "—")}</td></tr>
       <tr><th>Reçete Adı</th><td colspan="3"><b>${e(recete?.ad || "—")}</b></td></tr>
       <tr><th>Kategori</th><td>${e(recete?.kategori || "—")}</td><th>Baz Miktar</th><td><b>${deriKg} kg</b></td></tr>
-      ${m2 ? `<tr><th>Tahmini m² (baz)</th><td><b>${recete.tahminiM2} m²</b></td><th></th><td></td></tr>` : ""}
+      ${m2 ? `<tr><th>Beklenen m²</th><td><b>${recete.tahminiM2} m²</b> / 100 kg</td><th>Bu miktar için</th><td><b>${fmt2(recete.tahminiM2 * deriKg / 100)} m²</b></td></tr>` : ""}
       ${recete?.aciklama ? `<tr><th>Açıklama</th><td colspan="3">${e(recete.aciklama)}</td></tr>` : ""}
     </table>`;
 
@@ -140,7 +148,8 @@ export function buildReceteOzetiCSV({ recete: receteArg, deriKg, parti, chemical
       satir("Parti No", parti.partiNo), satir("Tarih", parti.tarih),
       satir("Reçete", `${recete?.ad || "?"} (${recete?.versiyon || ""})`),
       satir("Müşteri", mus ? `${mus.ad} — ${mus.no}` : "—"),
-      satir("Fiili Deri (kg)", parti.deriFiiliKg), satir("Kalınlık", parti.kalinlik || "—"),
+      satir("Fiili Deri (kg)", parti.deriFiiliKg), satir("Kalınlık", kalinlikAraligi(parti.kalinlik) || "—"),
+      satir("Sektör", parti.sektor || "—"), satir("Satınalma Parti No", parti.deriKod || "—"),
       satir("Adet", parti.adet || "—"), satir("Renk", parti.renk || "—"),
       satir("Yöre", parti.yore || "—"), satir("Dolap No", parti.dolapNo || "—"),
       satir("Teknisyen", parti.teknisyen || "—"), satir("Durum", parti.durum),
@@ -164,41 +173,4 @@ export function buildReceteOzetiCSV({ recete: receteArg, deriKg, parti, chemical
     ));
   }
   return "\uFEFF" + lines.join("\r\n");
-}
-
-// ─── Excel (SpreadsheetML — kütüphanesiz, Excel'de biçimli açılır) ──────────
-export function buildExcelXML(sheetName, headers, rows) {
-  const cell = (v, hdr) => {
-    const isNum = typeof v === "number";
-    const style = hdr ? ' ss:StyleID="H"' : (isNum ? ' ss:StyleID="N"' : "");
-    return `<Cell${style}><Data ss:Type="${isNum ? "Number" : "String"}">${e(v ?? "")}</Data></Cell>`;
-  };
-  const headerRow = `<Row ss:Height="20">${headers.map(h => cell(h, true)).join("")}</Row>`;
-  const dataRows = rows.map((r, i) => `<Row${i % 2 === 0 ? ' ss:StyleID="E"' : ""}>${r.map(v => cell(v, false)).join("")}</Row>`).join("");
-  return `<?xml version="1.0" encoding="UTF-8"?>
-<?mso-application progid="Excel.Sheet"?>
-<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">
-  <Styles>
-    <Style ss:ID="H"><Font ss:Bold="1" ss:Color="#FFFFFF" ss:Size="11"/><Interior ss:Color="#1e3a5f" ss:Pattern="Solid"/><Borders><Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="2" ss:Color="#3b82f6"/></Borders></Style>
-    <Style ss:ID="N"><Alignment ss:Horizontal="Right"/></Style>
-    <Style ss:ID="E"><Interior ss:Color="#f8fafc" ss:Pattern="Solid"/></Style>
-  </Styles>
-  <Worksheet ss:Name="${e(sheetName)}">
-    <Table>${headerRow}${dataRows}</Table>
-    <WorksheetOptions xmlns="urn:schemas-microsoft-com:office:excel"><FreezePanes/><SplitHorizontal>1</SplitHorizontal><TopRowBottomPane>1</TopRowBottomPane></WorksheetOptions>
-  </Worksheet>
-</Workbook>`;
-}
-
-export function downloadFile(filename, content, type) {
-  const blob = new Blob([content], { type });
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = filename;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-}
-
-export function exportExcel(filename, sheetName, headers, rows) {
-  downloadFile(filename, "\uFEFF" + buildExcelXML(sheetName, headers, rows), "application/vnd.ms-excel;charset=utf-8;");
 }
