@@ -10,6 +10,8 @@ export const KALINLIK_ARALIKLARI = [
   "1.61 - 2.00 mm",
   "2.01 - 2.40 mm",
 ];
+// Excel'deki "Ürün Hat No" değerleri (reçetede seçilir)
+export const URUN_HATLARI  = ["RUGAN 4130", "RUGAN", "ASTAR", "ANTİK", "ASTAR ÜSTÜ", "FLOTHER", "NAPPA", "KRAST", "ZENİT"];
 export const SEKTORLER     = ["Ayakkabı", "Saraciye", "Konfeksiyon", "Döşemelik", "Otomotiv", "Diğer"];
 export const GIRDI_TURLERI = ["Kromlu Deri", "Wet-White", "Crust"];
 export const CIKTI_TURLERI = ["Bitmiş Deri", "Crust"];
@@ -63,8 +65,8 @@ export function retenajSatiri(p, { recipes, customers }) {
     Number.isFinite(adet) ? adet : "",
     p.deriFiiliKg ?? "",
     beklenenM2(p, recete) ?? "",
-    recete?.ad || "",
-    p.deriKod || "",
+    recete?.urunHat || "",
+    "", // Kromlu Deri Satınalma Parti No — boş bırakılır
     p.ciftBanyo || "Hayır",
     mus?.ad || "",
     p.sektor || "",

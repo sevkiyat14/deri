@@ -7,7 +7,7 @@ import { fifoStock, fifoGeriAl, satirLotlari, ureticiAdi, sonrakiPartiNo, partiN
 import { useVeriSenkron } from "./lib/veriSenkron.js";
 import { buildHtmlDoc, buildReceteOzeti, buildReceteOzetiCSV, partiRecetesi } from "./lib/rapor.js";
 import { exportXlsx } from "./lib/xlsx.js";
-import { RETENAJ_SUTUNLARI, retenajSatiri, kalinlikAraligi, beklenenM2, KALINLIK_ARALIKLARI, SEKTORLER, GIRDI_TURLERI, CIKTI_TURLERI } from "./lib/retenaj.js";
+import { RETENAJ_SUTUNLARI, retenajSatiri, kalinlikAraligi, beklenenM2, URUN_HATLARI, KALINLIK_ARALIKLARI, SEKTORLER, GIRDI_TURLERI, CIKTI_TURLERI } from "./lib/retenaj.js";
 
 // ─── LOCAL STORAGE HOOK ───────────────────────────────────────────────────────
 
@@ -468,7 +468,7 @@ function ReceteSayfasi({ recipes, chemicals, ro, onNew, onEdit, onDelete, onView
               return (
                 <tr key={r.id} style={s.tr}>
                   <td style={s.td}><span style={s.kodBadge}>{r.kod}</span></td>
-                  <td style={s.td}><strong style={{ color: c.text }}>{r.ad}</strong><br /><span style={{ fontSize: 11, color: c.dim }}>{r.kategori}</span></td>
+                  <td style={s.td}><strong style={{ color: c.text }}>{r.ad}</strong><br /><span style={{ fontSize: 11, color: c.dim }}>{r.kategori}{r.urunHat ? ` · ${r.urunHat}` : ""}</span></td>
                   <td style={s.td}>{r.versiyon}</td>
                   <td style={s.td}>{r.sonKullanim ? <span style={{ color: c.infoText, fontWeight: 600 }}>{r.sonKullanim}</span> : <span style={{ color: c.dim }}>—</span>}</td>
                   <td style={s.td}>{r.satirlar.length}</td>
@@ -1071,7 +1071,7 @@ const ChemicalCombobox = React.memo(function ChemicalCombobox({ value, satId, on
 });
 
 function ReceteModal({ data, chemicals, onSave, onClose }) {
-  const blank = { kod: "", ad: "", versiyon: "v1.0", kategori: "Retenaj", aciklama: "", deriBazKg: 100, tahminiM2: null, satirlar: [], aktif: true };
+  const blank = { kod: "", ad: "", versiyon: "v1.0", kategori: "Retenaj", aciklama: "", deriBazKg: 100, tahminiM2: null, urunHat: "", satirlar: [], aktif: true };
   const [f, setF] = useState(data ? JSON.parse(JSON.stringify(data)) : blank);
   const [dragIdx, setDragIdx] = useState(null);
 
@@ -1157,7 +1157,14 @@ function ReceteModal({ data, chemicals, onSave, onClose }) {
       </div>
       <label style={s.label}>Ad</label><input style={s.input} value={f.ad} onChange={e => set("ad", e.target.value)} />
       <label style={s.label}>Açıklama</label><textarea style={{ ...s.input, minHeight: 44, resize: "vertical" }} value={f.aciklama} onChange={e => set("aciklama", e.target.value)} />
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 10 }}>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr 0.6fr", gap: 10 }}>
+        <div>
+          <label style={s.label}>Ürün Hat No</label>
+          <select style={s.input} value={f.urunHat || ""} onChange={e => set("urunHat", e.target.value)} data-alan="urun-hat">
+            <option value="">— seçin —</option>
+            {(!f.urunHat || URUN_HATLARI.includes(f.urunHat) ? URUN_HATLARI : [...URUN_HATLARI, f.urunHat]).map(h => <option key={h}>{h}</option>)}
+          </select>
+        </div>
         <div><label style={s.label}>Deri Baz (kg)</label><input style={s.input} type="number" value={f.deriBazKg} onChange={e => recalc(Number(e.target.value))} /></div>
         <div>
           <label style={s.label}>Beklenen m² (100 kg için)</label>
@@ -1444,7 +1451,7 @@ function PartiModal({ data, recipes, chemicals, customers, partiler, onSave, onC
         <div style={{ marginTop: 10, padding: 12, borderRadius: 8, background: c.subtle, border: `1px solid ${c.borderSoft}` }}>
           <div style={{ fontSize: 12, color: c.accent, fontWeight: 800, letterSpacing: 1, textTransform: "uppercase", marginBottom: 10 }}>▶ DERİ BİLGİLERİ</div>
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr 1fr", gap: 10 }}>
-            <div><label style={s.label}>Satınalma Parti No</label><input style={s.input} value={deriKod} onChange={e => setDeriKod(e.target.value)} onKeyDown={enterNext} placeholder="kromlu deri parti no" /></div>
+            <div><label style={s.label}>Deri Kodu</label><input style={s.input} value={deriKod} onChange={e => setDeriKod(e.target.value)} onKeyDown={enterNext} placeholder="örn. D-2025-001" /></div>
             <div>
               <label style={s.label}>Kalınlık</label>
               <select style={s.input} value={kalinlik} onChange={e => setKalinlik(e.target.value)} onKeyDown={enterNext} data-alan="kalinlik">
@@ -1537,7 +1544,8 @@ function PartiDetayModal({ data, recipes, chemicals, suppliers, customers, onClo
     ["Sektör",      data.sektor || "—"],
     ["Deri",        data.deriFiiliKg + " kg"],
     ["Beklenen m²", beklenenM2(data, recete) != null ? `${beklenenM2(data, recete)} m²` : "—"],
-    ["Satınalma Parti No", data.deriKod || "—"],
+    ["Ürün Hat No", recete?.urunHat || "—"],
+    ["Deri Kodu",   data.deriKod || "—"],
     ["Durum",       data.durum],
     ["Kalınlık",    kalinlikAraligi(data.kalinlik) || "—"],
     ["Çift Banyo",  data.ciftBanyo || "Hayır"],
@@ -2419,7 +2427,7 @@ export default function App() {
     // Reçetenin o anki halini partiye kopyala — reçete sonradan değişse de rapor bozulmaz
     const receteSnapshot = {
       kod: recete.kod, ad: recete.ad, versiyon: recete.versiyon, kategori: recete.kategori,
-      deriBazKg: recete.deriBazKg, tahminiM2: recete.tahminiM2 ?? null,
+      deriBazKg: recete.deriBazKg, tahminiM2: recete.tahminiM2 ?? null, urunHat: recete.urunHat || "",
       satirlar: recete.satirlar.map(s => ({ ...s })),
     };
     const yeniParti = { ...parti, id: newId(), fifoHareketler: tumHareketler, receteSnapshot };
