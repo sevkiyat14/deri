@@ -2,7 +2,7 @@
 // Excel'in "dosya biçimi ile uzantısı uyuşmuyor" uyarısı vermeden açtığı,
 // biçimli (mavi başlık, kenarlık, filtre, sabit başlık satırı) tek sayfalık dosya.
 //
-// sutunlar: [{ baslik, genislik, tip: "metin" | "sayi" | "tarih" }]
+// sutunlar: [{ baslik, genislik, tip: "metin" | "sayi" | "tarih", ek: true → yeşil başlık }]
 // satirlar: [[deger, ...], ...]  — tarih: "YYYY-MM-DD"
 
 const xmlEsc = v => String(v ?? "")
@@ -25,21 +25,22 @@ const excelTarih = t => {
 };
 
 // Stil indeksleri (styles.xml cellXfs sırası)
-const ST = { baslik: 1, metin: 2, sayi: 3, tarih: 4 };
+const ST = { baslik: 1, metin: 2, sayi: 3, tarih: 4, baslikEk: 5 };
 
 const STYLES = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
 <numFmts count="1"><numFmt numFmtId="164" formatCode="dd.mm.yyyy"/></numFmts>
 <fonts count="2"><font><sz val="11"/><name val="Calibri"/><family val="2"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/><family val="2"/></font></fonts>
-<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF4472C4"/><bgColor indexed="64"/></patternFill></fill></fills>
+<fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF4472C4"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FF70AD47"/><bgColor indexed="64"/></patternFill></fill></fills>
 <borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border><left style="thin"><color auto="1"/></left><right style="thin"><color auto="1"/></right><top style="thin"><color auto="1"/></top><bottom style="thin"><color auto="1"/></bottom><diagonal/></border></borders>
 <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-<cellXfs count="5">
+<cellXfs count="6">
 <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
 <xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
 <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1"/>
 <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1"/>
 <xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left"/></xf>
+<xf numFmtId="0" fontId="1" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
 </cellXfs>
 <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
 </styleSheet>`;
@@ -60,7 +61,7 @@ function sayfaXml(sutunlar, satirlar) {
   };
 
   const baslikSatiri = `<row r="1" ht="30" customHeight="1">${sutunlar.map((s, i) =>
-    `<c r="${sutunHarfi(i)}1" s="${ST.baslik}" t="inlineStr"><is><t xml:space="preserve">${xmlEsc(s.baslik)}</t></is></c>`).join("")}</row>`;
+    `<c r="${sutunHarfi(i)}1" s="${s.ek ? ST.baslikEk : ST.baslik}" t="inlineStr"><is><t xml:space="preserve">${xmlEsc(s.baslik)}</t></is></c>`).join("")}</row>`;
   const veriSatirlari = satirlar.map((r, ri) =>
     `<row r="${ri + 2}">${sutunlar.map((s, ci) => hucre(`${sutunHarfi(ci)}${ri + 2}`, r[ci], s.tip || "metin")).join("")}</row>`).join("");
 

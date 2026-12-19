@@ -7,7 +7,7 @@ import { fifoStock, fifoGeriAl, satirLotlari, ureticiAdi, sonrakiPartiNo, partiN
 import { useVeriSenkron } from "./lib/veriSenkron.js";
 import { buildHtmlDoc, buildReceteOzeti, buildReceteOzetiCSV, partiRecetesi } from "./lib/rapor.js";
 import { exportXlsx, readXlsx } from "./lib/xlsx.js";
-import { RETENAJ_SUTUNLARI, retenajSatiri, kalinlikAraligi, beklenenM2, URUN_HATLARI, satinalmaAktarimPlani, KALINLIK_ARALIKLARI, SEKTORLER, GIRDI_TURLERI, CIKTI_TURLERI } from "./lib/retenaj.js";
+import { RETENAJ_SUTUNLARI, RETENAJ_EK_SUTUNLAR, retenajEkSatiri, retenajSatiri, kalinlikAraligi, beklenenM2, URUN_HATLARI, satinalmaAktarimPlani, KALINLIK_ARALIKLARI, SEKTORLER, GIRDI_TURLERI, CIKTI_TURLERI } from "./lib/retenaj.js";
 
 // ─── LOCAL STORAGE HOOK ───────────────────────────────────────────────────────
 
@@ -496,7 +496,7 @@ function ReceteSayfasi({ recipes, chemicals, ro, onNew, onEdit, onDelete, onView
 
 // ─── PARTİLER ────────────────────────────────────────────────────────────────
 
-function PartiSayfasi({ partiler, recipes, chemicals, customers, ro, onNew, onView, onDurumGuncelle, onDelete, onRapor }) {
+function PartiSayfasi({ partiler, recipes, chemicals, customers, ro, onNew, onView, onDurumGuncelle, onDelete, onRapor, onSatinalmaAktar }) {
   const [filter, setFilter] = useState("Tümü");
   const [q, setQ] = useState("");
   const [sortKey, setSortKey] = useState("tarihDesc");
@@ -531,7 +531,10 @@ function PartiSayfasi({ partiler, recipes, chemicals, customers, ro, onNew, onVi
     <div style={s.page}>
       <div style={s.pageHead}>
         <div><h1 style={s.pageTitle}>Partiler</h1><p style={s.pageSub}>{filtered.length} / {partiler.length} parti</p></div>
-        {!ro && <button style={s.btnPrimary} onClick={onNew}>+ Yeni Parti</button>}
+        {!ro && <div style={{ display: "flex", gap: 8 }}>
+          <SatinalmaAktarDugmesi onSec={onSatinalmaAktar} />
+          <button style={s.btnPrimary} onClick={onNew}>+ Yeni Parti</button>
+        </div>}
       </div>
       <div style={{ display: "flex", gap: 10, marginBottom: 14, flexWrap: "wrap", alignItems: "center" }}>
         <input style={{ ...s.search, flex: "1 1 240px", marginBottom: 0 }} placeholder="Parti no, reçete, müşteri veya satınalma no ara…" value={q} onChange={e => setQ(e.target.value)} />
@@ -805,6 +808,7 @@ function TedarikciSayfasi({ suppliers, chemicals, ro, onNew, onEdit, onDelete })
 
 function Raporlar({ chemicals, recipes, partiler, suppliers, customers, onYedekle, onYukle, onPreview, onSatinalmaAktar }) {
   const [dateRange, setDateRange] = useState({ start: "", end: "" });
+  const [ekSutunlar, setEkSutunlar] = useState(true); // reçete adı, deri kodu, renk, teknisyen… sütunları
   const getSupName = id => suppliers.find(s => s.id === id)?.ad || "—";
 
   // Stok
@@ -829,29 +833,33 @@ function Raporlar({ chemicals, recipes, partiler, suppliers, customers, onYedekl
     if (dateRange.end)   out = out.filter(p => p.tarih <= dateRange.end);
     return out.sort((a, b) => a.tarih.localeCompare(b.tarih) || (a.partiNo || "").localeCompare(b.partiNo || ""));
   };
-  const retenajSatirlari = () => filterPartiler().map(p => retenajSatiri(p, { recipes, customers }));
+  const sutunlar = () => ekSutunlar ? [...RETENAJ_SUTUNLARI, ...RETENAJ_EK_SUTUNLAR] : RETENAJ_SUTUNLARI;
+  const retenajSatirlari = () => filterPartiler().map(p => ekSutunlar
+    ? [...retenajSatiri(p, { recipes, customers }), ...retenajEkSatiri(p, { recipes, customers })]
+    : retenajSatiri(p, { recipes, customers }));
   const aralikAdi = () => `${dateRange.start || "tum"}_${dateRange.end || "tum"}`;
 
   const partiExcel = () => exportXlsx(`retenaj-raporu_${aralikAdi()}.xlsx`, {
-    sayfaAdi: "Retenaj", sutunlar: RETENAJ_SUTUNLARI, satirlar: retenajSatirlari(),
+    sayfaAdi: "Retenaj", sutunlar: sutunlar(), satirlar: retenajSatirlari(),
   });
 
   const partiHTML = () => {
     const satirlar = retenajSatirlari();
+    const SUT = sutunlar();
     const aralik = dateRange.start || dateRange.end ? `<p style="color:#64748b;font-size:12px">Tarih aralığı: <b>${dateRange.start || "—"}</b> ile <b>${dateRange.end || "—"}</b> arası</p>` : "";
     const hucre = (v, i) => {
       if (v === "" || v == null) return "<td></td>";
-      if (RETENAJ_SUTUNLARI[i].tip === "tarih") return `<td>${String(v).split("-").reverse().join(".")}</td>`;
-      if (RETENAJ_SUTUNLARI[i].tip === "sayi") return `<td style="text-align:right">${Number(v).toLocaleString("tr-TR")}</td>`;
+      if (SUT[i].tip === "tarih") return `<td>${String(v).split("-").reverse().join(".")}</td>`;
+      if (SUT[i].tip === "sayi") return `<td style="text-align:right">${Number(v).toLocaleString("tr-TR")}</td>`;
       return `<td>${escHtml(v)}</td>`;
     };
     const toplam = i => satirlar.reduce((a, r) => a + (Number(r[i]) || 0), 0).toLocaleString("tr-TR");
     onPreview("Retenaj Raporu",
       `<style>@page { size: A4 landscape; margin: 8mm; }</style><h1>Retenaj Raporu — ${satirlar.length} parti</h1>
        ${aralik}
-       <table class="retenaj"><thead><tr>${RETENAJ_SUTUNLARI.map(s => `<th>${escHtml(s.baslik).replace("\n", "<br/>")}</th>`).join("")}</tr></thead>
+       <table class="retenaj${ekSutunlar ? " genis" : ""}"><thead><tr>${SUT.map(s => `<th${s.ek ? ' class="ek"' : ""}>${escHtml(s.baslik).replace("\n", "<br/>")}</th>`).join("")}</tr></thead>
        <tbody>${satirlar.map(r => `<tr>${r.map(hucre).join("")}</tr>`).join("")}</tbody>
-       <tfoot><tr><td colspan="2"><b>TOPLAM</b></td><td style="text-align:right"><b>${toplam(2)}</b></td><td style="text-align:right"><b>${toplam(3)}</b></td><td style="text-align:right"><b>${toplam(4)}</b></td><td colspan="8"></td></tr></tfoot></table>`);
+       <tfoot><tr><td colspan="2"><b>TOPLAM</b></td><td style="text-align:right"><b>${toplam(2)}</b></td><td style="text-align:right"><b>${toplam(3)}</b></td><td style="text-align:right"><b>${toplam(4)}</b></td><td colspan="${SUT.length - 5}"></td></tr></tfoot></table>`);
   };
 
   return (
@@ -913,9 +921,9 @@ function Raporlar({ chemicals, recipes, partiler, suppliers, customers, onYedekl
             <button style={{ ...s.btnSm, padding: "7px 12px" }} onClick={partiExcel}>⬇ Excel</button>
             <button style={{ ...s.btnSm, padding: "7px 12px", background: c.lotBg, color: c.lotText }} onClick={partiHTML}>⬇ HTML</button>
           </div>
-          <label style={{ ...s.btnSm, padding: "7px 12px", marginTop: 8, display: "inline-block", cursor: "pointer", background: c.qtyBg, color: c.qtyText }} title="Doldurduğunuz Retenaj raporundaki Kromlu Deri Satınalma Parti No sütununu partilere aktarır">
-            ⬆ Excel'den Satınalma No Aktar
-            <input type="file" accept=".xlsx" style={{ display: "none" }} data-alan="satinalma-dosya" onChange={e => { const f = e.target.files[0]; if (f) onSatinalmaAktar(f); e.target.value = ""; }} />
+          <label style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 10, color: c.muted, fontSize: 12, cursor: "pointer" }}>
+            <input type="checkbox" checked={ekSutunlar} onChange={e => setEkSutunlar(e.target.checked)} data-alan="ek-sutunlar" />
+            Ek sütunlar (reçete adı, deri kodu, renk, teknisyen, notlar…)
           </label>
         </div>
 
@@ -952,7 +960,34 @@ function Raporlar({ chemicals, recipes, partiler, suppliers, customers, onYedekl
           </div>
         </div>
       </div>
+
+      {/* Satınalma Parti No — Excel'den aktarma */}
+      <div style={{ ...s.dashCard, borderColor: c.qtyText + "66", marginTop: 16 }} data-alan="satinalma-kart">
+        <div style={{ display: "flex", alignItems: "center", gap: 16, flexWrap: "wrap" }}>
+          <div style={{ width: 40, height: 40, borderRadius: 9, background: c.qtyBg, color: c.qtyText, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 19 }}>⬆</div>
+          <div style={{ flex: "1 1 420px" }}>
+            <h3 style={{ color: c.text, fontSize: 14, fontWeight: 700 }}>Satınalma Parti No'larını Excel'den Aktar</h3>
+            <p style={{ color: c.muted, fontSize: 12, marginTop: 4, lineHeight: 1.5 }}>
+              1) Yukarıdan Retenaj Raporunu <b>Excel</b> olarak alın &nbsp;·&nbsp; 2) "Kromlu Deri Satınalma Parti No" sütununu doldurup <b>.xlsx</b> olarak kaydedin &nbsp;·&nbsp; 3) Bu düğmeyle dosyayı seçin, önizlemeyi kontrol edip onaylayın.
+              <br />Tek bir partiyi elle girmek için: Partiler → Detay → "Kromlu Deri Satınalma Parti No".
+            </p>
+          </div>
+          <SatinalmaAktarDugmesi onSec={onSatinalmaAktar} buyuk />
+        </div>
+      </div>
     </div>
+  );
+}
+
+// Excel dosyası seçtiren düğme (Raporlar ve Partiler sayfasında)
+function SatinalmaAktarDugmesi({ onSec, buyuk }) {
+  return (
+    <label style={{ ...(buyuk ? s.btnPrimary : s.btnSecondary), display: "inline-flex", alignItems: "center", gap: 6, cursor: "pointer", ...(buyuk ? { padding: "10px 18px" } : {}) }}
+      title="Doldurduğunuz Retenaj raporundaki Kromlu Deri Satınalma Parti No sütununu partilere aktarır">
+      ⬆ Excel'den Satınalma No Aktar
+      <input type="file" accept=".xlsx" style={{ display: "none" }} data-alan={buyuk ? "satinalma-dosya" : "satinalma-dosya-parti"}
+        onChange={e => { const f = e.target.files[0]; if (f) onSec(f); e.target.value = ""; }} />
+    </label>
   );
 }
 
@@ -2725,7 +2760,7 @@ export default function App() {
         )}
         {tab === "ozet"     && <OzetEkrani chemicals={chemicals} recipes={recipes} partiler={partiler} customers={customers} setTab={setTab} />}
         {tab === "recete"   && <ReceteSayfasi recipes={recipes} chemicals={chemicals} ro={ro} onNew={() => setModal({ type: "recete" })} onEdit={r => setModal({ type: "recete", data: r })} onDelete={deleteRecipe} onView={r => setModal({ type: "receteDetay", data: r })} onPartiOlustur={r => setModal({ type: "parti", data: { receteId: r.id } })} />}
-        {tab === "parti"    && <PartiSayfasi partiler={partiler} recipes={recipes} chemicals={chemicals} customers={customers} ro={ro} onNew={() => setModal({ type: "parti" })} onView={p => setModal({ type: "partiDetay", data: p })} onDurumGuncelle={updatePartiDurum} onDelete={deleteParti} onRapor={partiOzetiOnizle} />}
+        {tab === "parti"    && <PartiSayfasi partiler={partiler} recipes={recipes} chemicals={chemicals} customers={customers} ro={ro} onNew={() => setModal({ type: "parti" })} onView={p => setModal({ type: "partiDetay", data: p })} onDurumGuncelle={updatePartiDurum} onDelete={deleteParti} onRapor={partiOzetiOnizle} onSatinalmaAktar={satinalmaAktar} />}
         {tab === "stok"     && <StokTakip chemicals={chemicals} suppliers={suppliers} ro={ro} onNew={() => setModal({ type: "kimyasal" })} onEdit={ch => setModal({ type: "kimyasal", data: ch })} onDelete={deleteChemical} onLotEkle={ch => setModal({ type: "lot", data: ch })} />}
         {tab === "lotlar"   && <LotTakip chemicals={chemicals} partiler={partiler} ro={ro}
           onLotEdit={(chId, lot) => {

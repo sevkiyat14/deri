@@ -39,6 +39,9 @@ export function buildHtmlDoc(title, body, scale = 1) {
     table.retenaj td { padding: 3px 4px; border: 1px solid #c9c9c9; font-size: ${px(10)}px; white-space: nowrap; }
     table.retenaj tr:nth-child(even) td { background: #f2f6fc; }
     table.retenaj tfoot td { background: #dde6f5 !important; }
+    table.retenaj th.ek { background: #70ad47; border-color: #a9d08e; }
+    table.retenaj.genis th { font-size: ${px(7.5)}px; padding: 3px 2px; }
+    table.retenaj.genis td { font-size: ${px(8)}px; padding: 2px 3px; white-space: normal; }
   </style></head><body>${body}</body></html>`;
 }
 

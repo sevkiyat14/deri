@@ -54,6 +54,44 @@ export const RETENAJ_SUTUNLARI = [
   { baslik: "Kalınlık",                       genislik: 14.8, tip: "metin" },
 ];
 
+// Ek bilgi sütunları — Excel'de yeşil başlıkla, standart sütunlardan sonra gelir
+// (Tedarik ve Üretim tablosunda yok; gerekmezse Excel'de silinebilir veya raporda kapatılabilir)
+export const RETENAJ_EK_SUTUNLAR = [
+  { baslik: "Reçete Adı",            genislik: 22,  tip: "metin", ek: true },
+  { baslik: "Reçete Kodu",           genislik: 11,  tip: "metin", ek: true },
+  { baslik: "Reçete Versiyonu",      genislik: 10,  tip: "metin", ek: true },
+  { baslik: "Reçete Kategorisi",     genislik: 12,  tip: "metin", ek: true },
+  { baslik: "Beklenen m² / 100 kg",  genislik: 11,  tip: "sayi",  ek: true },
+  { baslik: "Müşteri No",            genislik: 11,  tip: "metin", ek: true },
+  { baslik: "Deri Kodu",             genislik: 13,  tip: "metin", ek: true },
+  { baslik: "Renk",                  genislik: 12,  tip: "metin", ek: true },
+  { baslik: "Yöre",                  genislik: 11,  tip: "metin", ek: true },
+  { baslik: "Dolap No",              genislik: 9,   tip: "metin", ek: true },
+  { baslik: "Teknisyen",             genislik: 14,  tip: "metin", ek: true },
+  { baslik: "Durum",                 genislik: 12,  tip: "metin", ek: true },
+  { baslik: "Notlar",                genislik: 30,  tip: "metin", ek: true },
+];
+
+export function retenajEkSatiri(p, { recipes, customers }) {
+  const recete = partiRecetesi(recipes.find(r => r.id === p.receteId), p);
+  const mus = customers.find(c => c.id === p.musteriId);
+  return [
+    recete?.ad || "",
+    recete?.kod || "",
+    recete?.versiyon || "",
+    recete?.kategori || "",
+    recete?.tahminiM2 ?? "",
+    mus?.no || "",
+    p.deriKod || "",
+    p.renk || "",
+    p.yore || "",
+    p.dolapNo || "",
+    p.teknisyen || "",
+    p.durum || "",
+    p.notlar || "",
+  ];
+}
+
 // Bir partiyi rapor satırına çevir (RETENAJ_SUTUNLARI sırasıyla)
 export function retenajSatiri(p, { recipes, customers }) {
   const recete = partiRecetesi(recipes.find(r => r.id === p.receteId), p);
