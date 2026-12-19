@@ -839,8 +839,12 @@ function Raporlar({ chemicals, recipes, partiler, suppliers, customers, onYedekl
     : retenajSatiri(p, { recipes, customers }));
   const aralikAdi = () => `${dateRange.start || "tum"}_${dateRange.end || "tum"}`;
 
-  const partiExcel = () => exportXlsx(`retenaj-raporu_${aralikAdi()}.xlsx`, {
-    sayfaAdi: "Retenaj", sutunlar: sutunlar(), satirlar: retenajSatirlari(),
+  // Dosya adına saat eklenir: Excel'de açık kalan eski rapor üzerine yazılamayıp
+  // eski dosyanın açılması karışıklığını önler
+  const zamanDamgasi = () => { const d = new Date(), z = n => String(n).padStart(2, "0"); return `${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}`; };
+  const partiExcel = () => exportXlsx(`retenaj-raporu_${aralikAdi()}_${zamanDamgasi()}${ekSutunlar ? "_ek" : ""}.xlsx`, {
+    // Tarih ve Parti No sağa kaydırırken sabit kalır (ek sütunlar N–Z'de)
+    sayfaAdi: "Retenaj", sutunlar: sutunlar(), satirlar: retenajSatirlari(), sabitSutun: 2,
   });
 
   const partiHTML = () => {

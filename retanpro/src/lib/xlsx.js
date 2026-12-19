@@ -45,7 +45,7 @@ const STYLES = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
 </styleSheet>`;
 
-function sayfaXml(sutunlar, satirlar) {
+function sayfaXml(sutunlar, satirlar, sabitSutun = 0) {
   const son = sutunHarfi(sutunlar.length - 1);
   const satirSayisi = satirlar.length + 1;
   const hucre = (ref, deger, tip) => {
@@ -68,7 +68,9 @@ function sayfaXml(sutunlar, satirlar) {
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
 <dimension ref="A1:${son}${satirSayisi}"/>
-<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>
+<sheetViews><sheetView workbookViewId="0">${sabitSutun > 0
+  ? `<pane xSplit="${sabitSutun}" ySplit="1" topLeftCell="${sutunHarfi(sabitSutun)}2" activePane="bottomRight" state="frozen"/><selection pane="topRight"/><selection pane="bottomLeft"/><selection pane="bottomRight"/>`
+  : `<pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/>`}</sheetView></sheetViews>
 <sheetFormatPr defaultRowHeight="15"/>
 <cols>${sutunlar.map((s, i) => `<col min="${i + 1}" max="${i + 1}" width="${s.genislik || 14}" customWidth="1"/>`).join("")}</cols>
 <sheetData>${baslikSatiri}${veriSatirlari}</sheetData>
@@ -126,7 +128,8 @@ function zipStore(dosyalar) {
   return out;
 }
 
-export function buildXlsx({ sayfaAdi = "Sayfa1", sutunlar, satirlar }) {
+// sabitSutun: sağa kaydırırken sabit kalacak soldaki sütun sayısı
+export function buildXlsx({ sayfaAdi = "Sayfa1", sutunlar, satirlar, sabitSutun = 0 }) {
   const ad = xmlEsc(String(sayfaAdi).replace(/[\\/?*[\]:]/g, " ").slice(0, 31));
   const son = sutunHarfi(sutunlar.length - 1);
   return zipStore([
@@ -139,7 +142,7 @@ export function buildXlsx({ sayfaAdi = "Sayfa1", sutunlar, satirlar }) {
     { ad: "xl/_rels/workbook.xml.rels", icerik: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>` },
     { ad: "xl/styles.xml", icerik: STYLES },
-    { ad: "xl/worksheets/sheet1.xml", icerik: sayfaXml(sutunlar, satirlar) },
+    { ad: "xl/worksheets/sheet1.xml", icerik: sayfaXml(sutunlar, satirlar, sabitSutun) },
   ]);
 }
 
