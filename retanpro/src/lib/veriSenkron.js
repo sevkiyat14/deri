@@ -9,6 +9,7 @@
 // localStorage yerel önbellek olarak çalışmaya devam eder (Drive yoksa da açılır).
 
 import { useState, useEffect, useRef, useCallback } from "react";
+import { odakYenile } from "./uyari.js";
 
 export const VERI_ANAHTARLARI = ["chemicals", "recipes", "partiler", "suppliers", "customers", "users"];
 
@@ -97,6 +98,7 @@ export function useVeriSenkron(veri, uygula) {
   // ── Kullanıcı işlemleri (Ayarlar ekranı)
   const klasorSec = useCallback(async () => {
     const r = await api.veriKlasorSec();
+    odakYenile(); // klasör seçme penceresi kapandı
     if (r?.iptal) return null;
     aktifRef.current = false;
     revRef.current = null;

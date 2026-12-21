@@ -3,7 +3,7 @@
 
 import { fmt2, escHtml as e } from "./format.js";
 import { satirLotlari, lotEtiketi, ureticiAdi } from "./stok.js";
-import { kalinlikAraligi, beklenenM2 } from "./retenaj.js";
+import { kalinlikGoster, beklenenM2 } from "./retenaj.js";
 
 // ─── HTML belge iskeleti (tüm raporlar ortak) ───────────────────────────────
 // scale: font büyütme çarpanı (Ayarlar → yazı boyutu)
@@ -12,7 +12,7 @@ export function buildHtmlDoc(title, body, scale = 1) {
   return `<!DOCTYPE html><html><head><meta charset="utf-8"/><title>${e(title)}</title>
   <style>
     @page { size: A4; margin: 10mm; }
-    body { font-family: 'Segoe UI', Arial, sans-serif; color: #1a1a2e; background: #fff; font-size: ${px(11)}px; line-height: 1.3; }
+    body { -webkit-print-color-adjust: exact; print-color-adjust: exact; font-family: 'Segoe UI', Arial, sans-serif; color: #1a1a2e; background: #fff; font-size: ${px(11)}px; line-height: 1.3; }
     h1 { color: #1e1b4b; font-size: ${px(14)}px; margin: 0 0 4px; padding: 0 0 3px; border-bottom: 1px solid #1e1b4b; }
     h2 { color: #1e1b4b; margin: 6px 0 3px; font-size: ${px(12)}px; }
     .info-table { width: 100%; border-collapse: collapse; margin: 4px 0 6px; }
@@ -97,12 +97,12 @@ export function buildReceteOzeti({ recete: receteArg, deriKg, parti, chemicals, 
       <tr><th>Reçete</th><td>${e(recete?.ad || "?")} (${e(recete?.versiyon || "")})</td><th>Ürün Hat No</th><td>${e(recete?.urunHat || "—")}</td></tr>
       <tr><th>Müşteri</th><td>${mus ? `${e(mus.ad)} — ${e(mus.no)}` : "—"}</td><th>Fiili Deri</th><td><b>${parti.deriFiiliKg} kg</b></td></tr>
       ${m2 ? `<tr><th>Beklenen m²</th><td><b>${beklenenM2(parti, recete)} m²</b></td><th>m² / 100 kg</th><td>${recete.tahminiM2} m²</td></tr>` : ""}
-      <tr><th>Deri Kodu</th><td>${e(parti.deriKod || "—")}</td><th>Kalınlık</th><td>${e(kalinlikAraligi(parti.kalinlik) || "—")}</td></tr>
+      <tr><th>Deri Kodu</th><td>${e(parti.deriKod || "—")}</td><th>Kalınlık</th><td>${e(kalinlikGoster(parti.kalinlik) || "—")}</td></tr>
       <tr><th>Sektör</th><td>${e(parti.sektor || "—")}</td><th>Çift Banyo</th><td>${e(parti.ciftBanyo || "Hayır")}</td></tr>
       ${parti.satinalmaPartiNo ? `<tr><th>Satınalma Parti No</th><td colspan="3">${e(parti.satinalmaPartiNo)}</td></tr>` : ""}
       <tr><th>Adet</th><td>${e(parti.adet || "—")}</td><th>Renk</th><td>${e(parti.renk || "—")}</td></tr>
       <tr><th>Yöre</th><td>${e(parti.yore || "—")}</td><th>Dolap No</th><td>${e(parti.dolapNo || "—")}</td></tr>
-      <tr><th>Teknisyen</th><td>${e(parti.teknisyen || "—")}</td><th>Durum</th><td>${e(parti.durum)}</td></tr>
+      <tr><th>Teknisyen</th><td colspan="3">${e(parti.teknisyen || "—")}</td></tr>
       ${parti.notlar ? `<tr><th>Notlar</th><td colspan="3">${e(parti.notlar)}</td></tr>` : ""}
     </table>` : `
     <table class="info-table">
@@ -152,11 +152,11 @@ export function buildReceteOzetiCSV({ recete: receteArg, deriKg, parti, chemical
       satir("Parti No", parti.partiNo), satir("Tarih", parti.tarih),
       satir("Reçete", `${recete?.ad || "?"} (${recete?.versiyon || ""})`),
       satir("Müşteri", mus ? `${mus.ad} — ${mus.no}` : "—"),
-      satir("Fiili Deri (kg)", parti.deriFiiliKg), satir("Kalınlık", kalinlikAraligi(parti.kalinlik) || "—"),
+      satir("Fiili Deri (kg)", parti.deriFiiliKg), satir("Kalınlık", kalinlikGoster(parti.kalinlik) || "—"),
       satir("Sektör", parti.sektor || "—"), satir("Deri Kodu", parti.deriKod || "—"), satir("Satınalma Parti No", parti.satinalmaPartiNo || "—"),
       satir("Adet", parti.adet || "—"), satir("Renk", parti.renk || "—"),
       satir("Yöre", parti.yore || "—"), satir("Dolap No", parti.dolapNo || "—"),
-      satir("Teknisyen", parti.teknisyen || "—"), satir("Durum", parti.durum),
+      satir("Teknisyen", parti.teknisyen || "—"),
     );
     if (parti.notlar) lines.push(satir("Notlar", parti.notlar));
   } else {
@@ -178,3 +178,67 @@ export function buildReceteOzetiCSV({ recete: receteArg, deriKg, parti, chemical
   }
   return "\uFEFF" + lines.join("\r\n");
 }
+
+// ─── ÜRÜN TAKİP FORMU (A5 yatay, yarım A4) ──────────────────────────────────
+// Parti oluşturulunca (işaretliyse) reçete özetinden sonra açılır; Partiler
+// sayfasındaki "Takip Formu" düğmesiyle sonradan da yazdırılabilir.
+export const TAKIP_ADIMLARI = ["Retenaj", "Kurutma", "Tasnif", "Boyama / Finisaj", "Ütü / Pres", "Ölçüm", "Kalite Kontrol", "Sevkiyat"];
+
+export function buildTakipFormu({ recete: receteArg, parti, mus }) {
+  const recete = partiRecetesi(receteArg, parti);
+  const m2 = beklenenM2(parti, recete);
+  const bilgi = (k, v, genis) => `<th>${k}</th><td${genis ? ` colspan="${genis}"` : ""}>${e(v || "")}</td>`;
+  const tarih = String(parti.tarih || "").split("-").reverse().join(".");
+  const title = `Ürün Takip Formu — ${parti.partiNo}`;
+  const html = `<!DOCTYPE html><html><head><meta charset="utf-8"/><title>${e(title)}</title>
+  <style>
+    @page { size: A5 landscape; margin: 6mm; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: 'Segoe UI', Arial, sans-serif; color: #111; background: #fff; font-size: 10px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    .form { width: 198mm; max-width: 100%; margin: 0 auto; }
+    .ust { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 2px solid #111; padding-bottom: 3px; margin-bottom: 4px; }
+    .ust h1 { margin: 0; font-size: 15px; letter-spacing: 1px; }
+    .ust .no { font-size: 18px; font-weight: 800; }
+    .ust .tarih { font-size: 11px; margin-left: 10px; }
+    table { width: 100%; border-collapse: collapse; }
+    .bilgi { table-layout: fixed; }
+    .bilgi th, .bilgi td { border: 1px solid #555; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; padding: 2px 4px; height: 6.6mm; font-size: 10.5px; }
+    .bilgi th { background: #eee; text-align: left; font-weight: 600; width: 22mm; white-space: nowrap; }
+    .bilgi td { font-weight: 700; }
+    .adim { margin-top: 4px; }
+    .adim th { background: #222; color: #fff; font-size: 9.5px; padding: 3px; border: 1px solid #222; }
+    .adim td { border: 1px solid #555; height: 8.6mm; padding: 1px 4px; }
+    .adim td.ad { font-weight: 700; width: 30mm; }
+    .alt { display: grid; grid-template-columns: 1fr 52mm; gap: 4px; margin-top: 4px; }
+    .kutu { border: 1px solid #555; padding: 3px 5px; min-height: 16mm; }
+    .kutu b { font-size: 9px; color: #444; }
+    .satir { display: flex; justify-content: space-between; border-bottom: 1px dotted #777; padding: 2px 0; }
+    @media screen { body { padding: 8mm 0; } .form { box-shadow: 0 0 0 1px #ddd; padding: 6mm; width: 210mm; } }
+  </style></head><body><div class="form">
+    <div class="ust">
+      <h1>ÜRÜN TAKİP FORMU</h1>
+      <div><span class="no">${e(parti.partiNo)}</span><span class="tarih">${e(tarih)}</span></div>
+    </div>
+    <table class="bilgi">
+      <colgroup><col style="width:22mm"/><col/><col style="width:22mm"/><col/><col style="width:22mm"/><col/></colgroup>
+      <tr>${bilgi("Müşteri", mus?.ad)}${bilgi("Sektör", parti.sektor)}${bilgi("Ürün Hat No", recete?.urunHat)}</tr>
+      <tr>${bilgi("Reçete", recete?.ad)}${bilgi("Kalınlık", kalinlikGoster(parti.kalinlik))}${bilgi("Renk", parti.renk)}</tr>
+      <tr>${bilgi("Kromlu Deri", parti.deriFiiliKg != null ? `${fmt2(parti.deriFiiliKg)} kg` : "")}${bilgi("Adet", parti.adet)}${bilgi("Beklenen m²", m2 != null ? `${m2} m²` : "")}</tr>
+      <tr>${bilgi("Deri Kodu", parti.deriKod)}${bilgi("Satınalma No", parti.satinalmaPartiNo)}${bilgi("Dolap / Tekn.", [parti.dolapNo, parti.teknisyen].filter(Boolean).join(" / "))}</tr>
+    </table>
+    <table class="adim">
+      <thead><tr><th>İşlem</th><th style="width:20mm">Tarih</th><th style="width:14mm">Saat</th><th style="width:16mm">Adet</th><th style="width:18mm">m²</th><th>Sorumlu</th><th style="width:22mm">İmza</th></tr></thead>
+      <tbody>${TAKIP_ADIMLARI.map(a => `<tr><td class="ad">${e(a)}</td><td></td><td></td><td></td><td></td><td></td><td></td></tr>`).join("")}</tbody>
+    </table>
+    <div class="alt">
+      <div class="kutu"><b>NOTLAR</b><div>${e(parti.notlar || "")}</div></div>
+      <div class="kutu">
+        <div class="satir"><span>Gerçekleşen m²</span><span>..........</span></div>
+        <div class="satir"><span>Fire (adet / m²)</span><span>..........</span></div>
+        <div class="satir"><span>Çift Banyo</span><span>${e(parti.ciftBanyo || "Hayır")}</span></div>
+      </div>
+    </div>
+  </div></body></html>`;
+  return { html, title };
+}
+

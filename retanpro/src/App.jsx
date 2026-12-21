@@ -2,12 +2,13 @@ import React, { useState, useEffect, useCallback } from "react";
 
 import { DEMO_CUSTOMERS, DEMO_SUPPLIERS, DEMO_CHEMICALS, DEMO_RECIPES, DEMO_PARTILER } from "./data/demo.js";
 import { checkLicense } from "./lib/lisans.js";
-import { today, dc, fmt2, fmtTL, round6, newId, safeFileName, escHtml, fmtPara, fmtParaMix, hesaplaMaliyetByCurrency } from "./lib/format.js";
+import { today, fmt2, fmtTL, round6, newId, safeFileName, escHtml, fmtPara, fmtParaMix, hesaplaMaliyetByCurrency } from "./lib/format.js";
 import { fifoStock, fifoGeriAl, satirLotlari, ureticiAdi, sonrakiPartiNo, partiNoMukerrer } from "./lib/stok.js";
 import { useVeriSenkron } from "./lib/veriSenkron.js";
-import { buildHtmlDoc, buildReceteOzeti, buildReceteOzetiCSV, partiRecetesi } from "./lib/rapor.js";
+import { buildHtmlDoc, buildReceteOzeti, buildReceteOzetiCSV, buildTakipFormu, partiRecetesi } from "./lib/rapor.js";
 import { exportXlsx, readXlsx } from "./lib/xlsx.js";
-import { RETENAJ_SUTUNLARI, RETENAJ_EK_SUTUNLAR, retenajEkSatiri, retenajSatiri, kalinlikAraligi, beklenenM2, URUN_HATLARI, satinalmaAktarimPlani, KALINLIK_ARALIKLARI, SEKTORLER, GIRDI_TURLERI, CIKTI_TURLERI } from "./lib/retenaj.js";
+import { uyari, uyariKaydet, odakYenile } from "./lib/uyari.js";
+import { RETENAJ_SUTUNLARI, RETENAJ_EK_SUTUNLAR, retenajEkSatiri, retenajSatiri, kalinlikAraligi, kalinlikGoster, beklenenM2, URUN_HATLARI, satinalmaAktarimPlani, KALINLIK_SECENEKLERI, SEKTORLER, GIRDI_TURLERI, CIKTI_TURLERI } from "./lib/retenaj.js";
 
 // ─── LOCAL STORAGE HOOK ───────────────────────────────────────────────────────
 
@@ -40,7 +41,7 @@ function usePersist(key, init) {
 }
 
 // Dahilde önizleme modalı — yazdırma butonu ile yazıcıya çıktı alır
-function PreviewModal({ html, title, onClose }) {
+function PreviewModal({ html, title, onClose, sonrakiBaslik }) {
   const iframeRef = React.useRef(null);
   const [zoom, setZoom] = useState(100);
 
@@ -50,8 +51,9 @@ function PreviewModal({ html, title, onClose }) {
     try {
       iframe.contentWindow.focus();
       iframe.contentWindow.print();
+      odakYenile(); // yazdırma penceresi kapandı
     } catch (e) {
-      alert("Yazdırma başlatılamadı: " + e.message);
+      uyari("Yazdırma başlatılamadı: " + e.message);
     }
   };
 
@@ -119,7 +121,9 @@ function PreviewModal({ html, title, onClose }) {
             <div style={{ borderLeft: `1px solid ${c.border}`, height: 24, margin: "0 4px" }} />
             <button style={{ ...s.btnSm, padding: "7px 14px", background: c.btnSmBg, color: c.btnSmText, fontSize: 13 }} onClick={handleSaveHtml}>💾 HTML Kaydet</button>
             <button style={{ ...s.btnPrimary, padding: "7px 16px", background: "#4f46e5" }} onClick={handlePrint}>🖨 Yazdır</button>
-            <button style={s.btnSecondary} onClick={onClose}>✕ Kapat</button>
+            {sonrakiBaslik
+              ? <button style={{ ...s.btnPrimary, background: c.qtyBg, color: c.qtyText }} onClick={onClose} title="Bu önizlemeyi kapatıp sıradakini açar">{sonrakiBaslik} →</button>
+              : <button style={s.btnSecondary} onClick={onClose}>✕ Kapat</button>}
           </div>
         </div>
         <div style={{ flex: 1, background: "#fff", overflow: "auto" }}>
@@ -130,6 +134,26 @@ function PreviewModal({ html, title, onClose }) {
             onLoad={() => applyZoom(zoom)}
             style={{ width: "100%", height: "100%", border: "none", background: "#fff" }}
           />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// Dosya seçme penceresi (seçilse de iptal edilse de) kapanınca pencere odağını tazele
+const dosyaPenceresiSonrasiOdak = () => window.addEventListener("focus", () => setTimeout(odakYenile, 0), { once: true });
+
+// Uygulama içi uyarı (yerel alert() yerine — Windows'ta cursor donmasını önler)
+function UyariDialog({ mesaj, onKapat }) {
+  const btnRef = React.useRef(null);
+  useEffect(() => { btnRef.current?.focus(); }, []);
+  const kapat = () => { document.activeElement?.blur?.(); onKapat(); setTimeout(odakYenile, 0); };
+  return (
+    <div style={{ position: "fixed", inset: 0, background: c.overlay, zIndex: 700, display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }}>
+      <div style={{ background: c.card, border: `1px solid ${c.border}`, borderRadius: 16, padding: 26, maxWidth: 480, width: "100%" }} data-alan="uyari">
+        <p style={{ color: c.text, fontSize: 14, fontWeight: 600, marginBottom: 18, whiteSpace: "pre-line", maxHeight: "60vh", overflowY: "auto" }}>{mesaj}</p>
+        <div style={{ display: "flex", justifyContent: "flex-end" }}>
+          <button ref={btnRef} style={{ ...s.btnPrimary, padding: "9px 26px" }} onClick={kapat} onKeyDown={e => (e.key === "Escape") && kapat()}>Tamam</button>
         </div>
       </div>
     </div>
@@ -160,15 +184,17 @@ function ModalWrap({ title, onClose, children, wide }) {
 }
 
 function ConfirmDialog({ mesaj, onEvet, onHayir, onIptal, evetEtiket = "Evet", hayirEtiket = "Hayır / İptal" }) {
+  // Tıklanan düğme DOM'dan kalkmadan odağı bırak, sonra pencere odağını tazele
+  const sar = fn => () => { document.activeElement?.blur?.(); fn?.(); setTimeout(odakYenile, 0); };
   return (
     <div style={{ position: "fixed", inset: 0, background: c.overlay, zIndex: 600, display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }}>
       <div style={{ background: c.card, border: `1px solid ${c.border}`, borderRadius: 16, padding: 28, maxWidth: 480, width: "100%", textAlign: "center" }}>
         <div style={{ fontSize: 36, marginBottom: 12 }}>⚠</div>
         <p style={{ color: c.text, fontSize: 14, fontWeight: 600, marginBottom: 16, whiteSpace: "pre-line", textAlign: "left" }}>{mesaj}</p>
         <div style={{ display: "flex", gap: 10, justifyContent: "center" }}>
-          {onIptal && <button style={{ ...s.btnSecondary, padding: "9px 22px" }} onClick={onIptal}>İptal</button>}
-          <button style={{ ...s.btnSecondary, padding: "9px 22px" }} onClick={onHayir}>{hayirEtiket}</button>
-          <button style={{ background: c.primary, color: c.primaryText, border: "none", borderRadius: 8, padding: "9px 22px", cursor: "pointer", fontWeight: 700, fontSize: 14, fontFamily: "inherit" }} onClick={onEvet}>{evetEtiket}</button>
+          {onIptal && <button style={{ ...s.btnSecondary, padding: "9px 22px" }} onClick={sar(onIptal)}>İptal</button>}
+          <button style={{ ...s.btnSecondary, padding: "9px 22px" }} onClick={sar(onHayir)}>{hayirEtiket}</button>
+          <button style={{ background: c.primary, color: c.primaryText, border: "none", borderRadius: 8, padding: "9px 22px", cursor: "pointer", fontWeight: 700, fontSize: 14, fontFamily: "inherit" }} onClick={sar(onEvet)}>{evetEtiket}</button>
         </div>
       </div>
     </div>
@@ -378,9 +404,12 @@ function NewUserModal({ onSave, onClose }) {
 
 function OzetEkrani({ chemicals, recipes, partiler, customers, setTab }) {
   const kritikler   = chemicals.filter(c => c.minStok > 0 && c.stok <= c.minStok);
-  const aktifParti  = partiler.filter(p => p.durum === "Devam Ediyor").length;
+  const otuzGunOnce = new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10);
+  const sonAyParti  = partiler.filter(p => (p.tarih || "") >= otuzGunOnce);
   const sonPartiler = [...partiler].sort((a, b) => b.tarih.localeCompare(a.tarih)).slice(0, 5);
-  const durumStats  = ["Planlandı", "Devam Ediyor", "Tamamlandı", "İptal"].map(d => ({ label: d, val: partiler.filter(p => p.durum === d).length, color: dc(d) }));
+  // Son 30 günde müşteri bazında parti dağılımı (eski "Parti Durumları" kartının yerine)
+  const musteriStats = Object.entries(sonAyParti.reduce((a, p) => { const ad = customers.find(x => x.id === p.musteriId)?.ad || "Müşterisiz"; a[ad] = (a[ad] || 0) + 1; return a; }, {}))
+    .sort((a, b) => b[1] - a[1]).slice(0, 6).map(([label, val]) => ({ label, val }));
   return (
     <div style={s.page}>
       <h1 style={s.pageTitle}>Özet</h1>
@@ -388,7 +417,7 @@ function OzetEkrani({ chemicals, recipes, partiler, customers, setTab }) {
       <div style={{ display: "grid", gridTemplateColumns: "repeat(5,1fr)", gap: 12, marginBottom: 18 }}>
         {[
           { label: "Reçete",      val: recipes.length,   icon: "✦", color: "#6366f1", tab: "recete"  },
-          { label: "Aktif Parti", val: aktifParti,        icon: "⚙", color: "#f59e0b", tab: "parti"   },
+          { label: "Parti (30 gün)", val: sonAyParti.length, icon: "⚙", color: "#f59e0b", tab: "parti" },
           { label: "Kimyasal",    val: chemicals.length,  icon: "⚗", color: "#06b6d4", tab: "stok"    },
           { label: "Kritik Stok", val: kritikler.length,  icon: "⚠", color: "#ef4444", tab: "stok"    },
           { label: "Müşteri",     val: customers.length,  icon: "👤", color: "#a855f7", tab: "musteri" },
@@ -406,7 +435,7 @@ function OzetEkrani({ chemicals, recipes, partiler, customers, setTab }) {
           {sonPartiler.length === 0 ? <p style={{ color: "#475569", fontSize: 13 }}>Henüz parti yok</p> : sonPartiler.map(p => (
             <div key={p.id} style={s.listRow}>
               <div><div style={{ fontWeight: 700, fontSize: 13 }}>{p.partiNo}</div><div style={{ color: "#475569", fontSize: 11 }}>{p.tarih}</div></div>
-              <span style={{ ...s.badge, background: dc(p.durum) + "22", color: dc(p.durum) }}>{p.durum}</span>
+              <span style={{ ...s.badge, background: c.badgeBg, color: c.badgeText }}>{fmt2(p.deriFiiliKg)} kg</span>
             </div>
           ))}
         </div>
@@ -420,15 +449,16 @@ function OzetEkrani({ chemicals, recipes, partiler, customers, setTab }) {
           ))}
         </div>
         <div style={s.dashCard}>
-          <h3 style={s.cardH}>▤ Parti Durumları</h3>
-          {durumStats.map(d => (
+          <h3 style={s.cardH}>▤ Son 30 Gün — Müşteriler</h3>
+          {musteriStats.length === 0 && <p style={{ color: "#475569", fontSize: 13 }}>Son 30 günde parti yok</p>}
+          {musteriStats.map(d => (
             <div key={d.label} style={{ marginBottom: 10 }}>
               <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 3 }}>
                 <span style={{ fontSize: 12 }}>{d.label}</span>
-                <span style={{ color: d.color, fontWeight: 700 }}>{d.val}</span>
+                <span style={{ color: "#f59e0b", fontWeight: 700 }}>{d.val}</span>
               </div>
               <div style={{ background: "#1e1e2e", borderRadius: 4, height: 5 }}>
-                <div style={{ width: `${partiler.length ? (d.val / partiler.length) * 100 : 0}%`, background: d.color, height: 5, borderRadius: 4 }} />
+                <div style={{ width: `${sonAyParti.length ? (d.val / sonAyParti.length) * 100 : 0}%`, background: "#f59e0b", height: 5, borderRadius: 4 }} />
               </div>
             </div>
           ))}
@@ -496,8 +526,7 @@ function ReceteSayfasi({ recipes, chemicals, ro, onNew, onEdit, onDelete, onView
 
 // ─── PARTİLER ────────────────────────────────────────────────────────────────
 
-function PartiSayfasi({ partiler, recipes, chemicals, customers, ro, onNew, onView, onDurumGuncelle, onDelete, onRapor, onSatinalmaAktar }) {
-  const [filter, setFilter] = useState("Tümü");
+function PartiSayfasi({ partiler, recipes, customers, ro, onNew, onView, onDelete, onRapor, onTakipFormu, onSatinalmaAktar }) {
   const [q, setQ] = useState("");
   const [sortKey, setSortKey] = useState("tarihDesc");
   const getRecName = id => recipes.find(r => r.id === id)?.ad || "?";
@@ -505,7 +534,6 @@ function PartiSayfasi({ partiler, recipes, chemicals, customers, ro, onNew, onVi
 
   const ql = q.toLowerCase().trim();
   const filtered = [...partiler]
-    .filter(p => filter === "Tümü" || p.durum === filter)
     .filter(p => {
       if (!ql) return true;
       const mus = getMusteri(p.musteriId);
@@ -547,14 +575,9 @@ function PartiSayfasi({ partiler, recipes, chemicals, customers, ro, onNew, onVi
           <option value="kgAsc">Deri (kg) ↑</option>
         </select>
       </div>
-      <div style={{ display: "flex", gap: 8, marginBottom: 14, flexWrap: "wrap" }}>
-        {["Tümü", "Planlandı", "Devam Ediyor", "Tamamlandı", "İptal"].map(d => (
-          <button key={d} onClick={() => setFilter(d)} style={{ ...s.filterBtn, ...(filter === d ? { background: "#4f46e5", color: "#fff", borderColor: "#4f46e5" } : {}) }}>{d}</button>
-        ))}
-      </div>
       <div style={s.tableWrap}>
         <table style={s.table}>
-          <thead><tr>{["Parti No", "Reçete", "Müşteri", "Tarih", "Deri(kg)", "Durum", "İşlem"].map(h => <th key={h} style={s.th}>{h}</th>)}</tr></thead>
+          <thead><tr>{["Parti No", "Reçete", "Müşteri", "Tarih", "Deri(kg)", "Kalınlık", "İşlem"].map(h => <th key={h} style={s.th}>{h}</th>)}</tr></thead>
           <tbody>
             {filtered.map(p => {
               const mus = getMusteri(p.musteriId);
@@ -565,12 +588,12 @@ function PartiSayfasi({ partiler, recipes, chemicals, customers, ro, onNew, onVi
                   <td style={s.td}>{mus ? <div><div style={{ fontSize: 13 }}>{mus.ad}</div><div style={{ fontSize: 11, color: "#475569" }}>{mus.no}</div></div> : <span style={{ color: "#374151" }}>—</span>}</td>
                   <td style={s.td}>{p.tarih}</td>
                   <td style={s.td}>{p.deriFiiliKg} kg</td>
-                  <td style={s.td}><span style={{ ...s.badge, background: dc(p.durum) + "22", color: dc(p.durum) }}>{p.durum}</span></td>
+                  <td style={s.td}>{p.kalinlik ? kalinlikGoster(p.kalinlik) : <span style={{ color: c.dim }}>—</span>}</td>
                   <td style={s.td}>
                     <div style={{ display: "flex", gap: 5, flexWrap: "wrap" }}>
                       <button style={s.btnSm} onClick={() => onView(p)}>Detay</button>
                       <button style={{ ...s.btnSm, background: c.lotBg, color: c.lotText }} onClick={() => onRapor(p)}>📄 Reçete Özeti</button>
-                      {!ro && p.durum !== "Tamamlandı" && p.durum !== "İptal" && <button style={{ ...s.btnSm, background: c.btnSmBg, color: c.btnSmText }} onClick={() => onDurumGuncelle(p.id, "Tamamlandı")}>✓</button>}
+                      <button style={{ ...s.btnSm, background: c.btnSmBg, color: c.btnSmText }} onClick={() => onTakipFormu(p)} title="A5 ürün takip formu">🗒 Takip Formu</button>
                       {!ro && <button style={{ ...s.btnSm, ...s.btnDanger }} onClick={() => onDelete(p.id)}>Sil</button>}
                     </div>
                   </td>
@@ -668,7 +691,7 @@ function StokTakip({ chemicals, suppliers, ro, onNew, onEdit, onDelete, onLotEkl
 
 // ─── LOT TAKİP ───────────────────────────────────────────────────────────────
 
-function LotTakip({ chemicals, partiler, ro, onLotEdit, onLotDelete }) {
+function LotTakip({ chemicals, ro, onLotEdit, onLotDelete }) {
   const [sortBy, setSortBy] = useState("giris");
   const [q, setQ] = useState("");
   const allLots = chemicals.flatMap(ch => ch.lotlar.map(l => ({ ...l, kimyasalId: ch.id, kimyasal: ch.ad, kod: ch.kod, birim: ch.birim })));
@@ -689,8 +712,6 @@ function LotTakip({ chemicals, partiler, ro, onLotEdit, onLotDelete }) {
     return (a.kimyasal || "").localeCompare(b.kimyasal || "");
   });
 
-  const refs = (kimyasalId, lotNo) => partiler.filter(p => p.fifoHareketler?.some(h => h.kimyasalId === kimyasalId && h.lotNo === lotNo));
-
   return (
     <div style={s.page}>
       <div style={s.pageHead}>
@@ -709,13 +730,12 @@ function LotTakip({ chemicals, partiler, ro, onLotEdit, onLotDelete }) {
       />
       <div style={s.tableWrap}>
         <table style={s.table}>
-          <thead><tr>{["Lot No", "Kimyasal", "Toplam", "Kalan", "Fiyat", "Giriş", "SKT", "Parti", "Durum", "İşlem"].map(h => <th key={h} style={s.th}>{h}</th>)}</tr></thead>
+          <thead><tr>{["Lot No", "Kimyasal", "Toplam", "Kalan", "Fiyat", "Giriş", "SKT", "Durum", "İşlem"].map(h => <th key={h} style={s.th}>{h}</th>)}</tr></thead>
           <tbody>
             {sorted.map((l, i) => {
               const hasSon = l.son && l.son.length > 0;
               const exp    = hasSon && new Date(l.son) < new Date();
               const yk     = hasSon && !exp && (new Date(l.son) - new Date()) < 30 * 86400000;
-              const bRefs  = refs(l.kimyasalId, l.lotNo);
               return (
                 <tr key={`${l.lotNo}-${i}`} style={s.tr}>
                   <td style={s.td}><span style={s.lotBadge}>{l.lotNo}</span></td>
@@ -725,7 +745,6 @@ function LotTakip({ chemicals, partiler, ro, onLotEdit, onLotDelete }) {
                   <td style={s.td}><span style={{ color: c.costText, fontWeight: 600 }}>{l.birimFiyat != null ? fmtPara(l.birimFiyat, l.paraBirimi || "USD") : "—"}</span></td>
                   <td style={s.td}>{l.giris}</td>
                   <td style={s.td}>{hasSon ? <span style={{ color: exp ? c.dangerText : yk ? c.pctText : c.qtyText }}>{l.son}</span> : <span style={{ color: c.dim }}>—</span>}</td>
-                  <td style={s.td}>{bRefs.length === 0 ? <span style={{ color: c.dim }}>—</span> : bRefs.map(p => <span key={p.id} style={{ ...s.badge, background: c.badgeBg, color: c.badgeText, marginRight: 4, fontSize: 11 }}>{p.partiNo}</span>)}</td>
                   <td style={s.td}><span style={{ ...s.badge, background: exp ? c.dangerBg : yk ? c.pctBg : c.qtyBg, color: exp ? c.dangerText : yk ? c.pctText : c.qtyText }}>{!hasSon ? "Süresiz" : exp ? "Süresi Doldu" : yk ? "Yakın SKT" : "Geçerli"}</span></td>
                   <td style={s.td}>{!ro && <div style={{ display: "flex", gap: 4 }}>
                     <button style={s.btnSm} onClick={() => onLotEdit(l.kimyasalId, l)}>Düzenle</button>
@@ -881,7 +900,7 @@ function Raporlar({ chemicals, recipes, partiler, suppliers, customers, onYedekl
           <button style={{ ...s.btnPrimary, padding: "10px 20px" }} onClick={onYedekle}>⬇ Yedeği İndir (.json)</button>
           <label style={{ ...s.btnSecondary, padding: "10px 20px", cursor: "pointer", display: "inline-block" }}>
             ⬆ Yedekten Yükle
-            <input type="file" accept=".json" style={{ display: "none" }} onChange={e => { const f = e.target.files[0]; if (f) onYukle(f); e.target.value = ""; }} />
+            <input type="file" accept=".json" style={{ display: "none" }} onClick={dosyaPenceresiSonrasiOdak} onChange={e => { const f = e.target.files[0]; if (f) onYukle(f); e.target.value = ""; }} />
           </label>
         </div>
       </div>
@@ -989,7 +1008,7 @@ function SatinalmaAktarDugmesi({ onSec, buyuk }) {
     <label style={{ ...(buyuk ? s.btnPrimary : s.btnSecondary), display: "inline-flex", alignItems: "center", gap: 6, cursor: "pointer", ...(buyuk ? { padding: "10px 18px" } : {}) }}
       title="Doldurduğunuz Retenaj raporundaki Kromlu Deri Satınalma Parti No sütununu partilere aktarır">
       ⬆ Excel'den Satınalma No Aktar
-      <input type="file" accept=".xlsx" style={{ display: "none" }} data-alan={buyuk ? "satinalma-dosya" : "satinalma-dosya-parti"}
+      <input type="file" accept=".xlsx" style={{ display: "none" }} onClick={dosyaPenceresiSonrasiOdak} data-alan={buyuk ? "satinalma-dosya" : "satinalma-dosya-parti"}
         onChange={e => { const f = e.target.files[0]; if (f) onSec(f); e.target.value = ""; }} />
     </label>
   );
@@ -1405,7 +1424,9 @@ function PartiModal({ data, recipes, chemicals, customers, partiler, onSave, onC
     if (!noElle) setPartiNo(sonrakiPartiNo(partiler, v)); // yıl değişirse numara da güncellenir
   };
   const [deriFiili, setDeriFiili] = useState(100);
-  const [durum,     setDurum]     = useState("Planlandı");
+  // A5 ürün takip formu — son tercih hatırlanır (varsayılan: açık)
+  const [takipFormu, setTakipFormu] = useState(() => { try { return localStorage.getItem("rp_takipFormu") !== "0"; } catch { return true; } });
+  const takipFormuDegis = v => { setTakipFormu(v); try { localStorage.setItem("rp_takipFormu", v ? "1" : "0"); } catch { /* yok say */ } };
   const [musteriId, setMusteriId] = useState(customers[0]?.id || 0);
   // Sektör: müşterinin son partisindeki sektör, yoksa son kullanılan, yoksa Ayakkabı
   const sektorOner = mId => {
@@ -1482,7 +1503,7 @@ function PartiModal({ data, recipes, chemicals, customers, partiler, onSave, onC
             </select>
           </div>
         </div>
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 10 }}>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
           <div><label style={s.label}>Fiili Deri (kg)</label><input style={s.input} type="number" value={deriFiili} onChange={e => setDeriFiili(Number(e.target.value))} onKeyDown={enterNext} /></div>
           <div>
             <label style={s.label}>Beklenen m²</label>
@@ -1490,7 +1511,6 @@ function PartiModal({ data, recipes, chemicals, customers, partiler, onSave, onC
               {recete?.tahminiM2 && deriFiili > 0 ? `${Math.round(recete.tahminiM2 * deriFiili / 100)} m²` : "reçetede girilmemiş"}
             </div>
           </div>
-          <div><label style={s.label}>Durum</label><select style={s.input} value={durum} onChange={e => setDurum(e.target.value)} onKeyDown={enterNext}>{["Planlandı", "Devam Ediyor", "Tamamlandı"].map(d => <option key={d}>{d}</option>)}</select></div>
         </div>
 
         {/* Deri Bilgileri */}
@@ -1500,10 +1520,9 @@ function PartiModal({ data, recipes, chemicals, customers, partiler, onSave, onC
             <div><label style={s.label}>Deri Kodu</label><input style={s.input} value={deriKod} onChange={e => setDeriKod(e.target.value)} onKeyDown={enterNext} placeholder="örn. D-2025-001" /></div>
             <div>
               <label style={s.label}>Kalınlık</label>
-              <select style={s.input} value={kalinlik} onChange={e => setKalinlik(e.target.value)} onKeyDown={enterNext} data-alan="kalinlik">
-                <option value="">— seçin —</option>
-                {KALINLIK_ARALIKLARI.map(k => <option key={k}>{k}</option>)}
-              </select>
+              <input style={s.input} value={kalinlik} onChange={e => setKalinlik(e.target.value)} onKeyDown={enterNext} list="kalinlik-secenekleri" placeholder="seçin veya yazın" data-alan="kalinlik" />
+              <datalist id="kalinlik-secenekleri">{KALINLIK_SECENEKLERI.map(k => <option key={k} value={k} />)}</datalist>
+              {kalinlik.trim() && <div style={{ fontSize: 10.5, color: c.dim, marginTop: 3 }} data-alan="kalinlik-rapor">Raporda: {kalinlikAraligi(kalinlik)}</div>}
             </div>
             <div><label style={s.label}>Adet</label><input style={s.input} type="number" value={adet} onChange={e => setAdet(e.target.value)} onKeyDown={enterNext} /></div>
             <div>
@@ -1560,15 +1579,19 @@ function PartiModal({ data, recipes, chemicals, customers, partiler, onSave, onC
         )}
         <label style={s.label}>Notlar</label>
         <textarea style={{ ...s.input, minHeight: 48, resize: "vertical" }} value={notlar} onChange={e => setNotlar(e.target.value)} />
-        <div style={s.mFoot}>
+        <div style={{ ...s.mFoot, alignItems: "center" }}>
+          <label style={{ display: "flex", alignItems: "center", gap: 6, marginRight: "auto", color: c.muted, fontSize: 13, cursor: "pointer" }}>
+            <input type="checkbox" checked={takipFormu} onChange={e => takipFormuDegis(e.target.checked)} data-alan="takip-formu" />
+            🗒 Ürün takip formu (A5) çıkar
+          </label>
           <button style={s.btnSecondary} onClick={onClose}>İptal</button>
           <button style={{ ...s.btnPrimary, ...(noMukerrer ? { opacity: 0.5, cursor: "not-allowed" } : {}) }} disabled={noMukerrer} onClick={() => onSave({
             partiNo: partiNo.trim(), receteId: Number(receteId), musteriId: Number(musteriId) || null, tarih,
-            deriFiiliKg: deriFiili, durum, notlar,
-            deriKod, kalinlik, adet, renk, yore, dolapNo, teknisyen,
+            deriFiiliKg: deriFiili, notlar,
+            deriKod, kalinlik: kalinlik.trim(), adet, renk, yore, dolapNo, teknisyen,
             sektor, ciftBanyo, girdiTuru, ciktiTuru, satinalmaPartiNo: satinalmaPartiNo.trim(),
             fifoHareketler: []
-          })}>▶ Oluştur & Stok Düş</button>
+          }, { takipFormu })}>▶ Oluştur & Stok Düş</button>
         </div>
       </div>
     </ModalWrap>
@@ -1625,7 +1648,7 @@ function SatinalmaAktarModal({ plan, onUygula, onClose }) {
   );
 }
 
-function PartiDetayModal({ data, recipes, chemicals, suppliers, customers, onClose, onOzet, onSatinalmaKaydet }) {
+function PartiDetayModal({ data, recipes, chemicals, suppliers, customers, onClose, onOzet, onTakipFormu, onSatinalmaKaydet }) {
   const [saNo, setSaNo]       = useState(data.satinalmaPartiNo || "");
   const [saKayitli, setSaKayitli] = useState(data.satinalmaPartiNo || "");
   const saDegisti = saNo.trim() !== saKayitli;
@@ -1647,8 +1670,7 @@ function PartiDetayModal({ data, recipes, chemicals, suppliers, customers, onClo
     ["Beklenen m²", beklenenM2(data, recete) != null ? `${beklenenM2(data, recete)} m²` : "—"],
     ["Ürün Hat No", recete?.urunHat || "—"],
     ["Deri Kodu",   data.deriKod || "—"],
-    ["Durum",       data.durum],
-    ["Kalınlık",    kalinlikAraligi(data.kalinlik) || "—"],
+    ["Kalınlık",    data.kalinlik ? `${kalinlikGoster(data.kalinlik)} (rapor: ${kalinlikAraligi(data.kalinlik)})` : "—"],
     ["Çift Banyo",  data.ciftBanyo || "Hayır"],
     ["Girdi / Çıktı", `${data.girdiTuru || "Kromlu Deri"} → ${data.ciktiTuru || "Bitmiş Deri"}`],
     ["Adet",        data.adet || "—"],
@@ -1719,6 +1741,7 @@ function PartiDetayModal({ data, recipes, chemicals, suppliers, customers, onClo
       {data.notlar && <p style={{ color: c.muted, marginTop: 10, fontSize: 13 }}>💬 {data.notlar}</p>}
       <div style={s.mFoot}>
         <button style={s.btnSecondary} onClick={onClose}>Kapat</button>
+        <button style={s.btnSecondary} onClick={() => onTakipFormu(data)}>🗒 Takip Formu</button>
         <button style={{ ...s.btnPrimary, background: c.lotBg, color: c.lotText }} onClick={handleOzet}>📄 Reçete Özeti Yazdır</button>
       </div>
     </ModalWrap>
@@ -1815,7 +1838,7 @@ function LotEkleModal({ data, onSave, onClose, editLot }) {
     : { lotNo: "", miktar: 0, giris: today(), son: "", birimFiyat: null, paraBirimi: data?.paraBirimi || "USD" }
   );
   const set = (k, v) => setF(p => ({ ...p, [k]: v }));
-  const handle = () => { if (!f.lotNo || !f.miktar) { alert("Lot No ve Miktar zorunlu."); return; } onSave(data.id, f, editLot ? editLot.lotNo : null); };
+  const handle = () => { if (!f.lotNo || !f.miktar) { uyari("Lot No ve Miktar zorunlu."); return; } onSave(data.id, f, editLot ? editLot.lotNo : null); };
   return (
     <ModalWrap title={editLot ? `Lot Düzenle — ${data.ad}` : `Lot Ekle — ${data.ad}`} onClose={onClose}>
       <label style={s.label}>Lot No</label><input style={s.input} value={f.lotNo} onChange={e => set("lotNo", e.target.value)} placeholder="L2025-001" />
@@ -2395,7 +2418,11 @@ export default function App() {
   const [confirm,   setConfirm]   = useState(null);
   const [showUsers, setShowUsers] = useState(false);
   const [newUserMd, setNewUserMd] = useState(false);
-  const [preview,   setPreview]   = useState(null); // { html, title }
+  const [preview,   setPreview]   = useState(null); // { html, title, sonraki? }
+  // Önizleme kapanınca sıradaki belge (ör. reçete özeti → ürün takip formu) açılır
+  const onizlemeKapat = () => { setPreview(p => p?.sonraki || null); setTimeout(odakYenile, 0); };
+  const [uyariKuyrugu, setUyariKuyrugu] = useState([]);
+  useEffect(() => { uyariKaydet(mesaj => setUyariKuyrugu(q => [...q, { id: Date.now() + Math.random(), mesaj }])); }, []);
 
   // ── Uygulama verileri (kalıcı)
   const [chemicals, setChemicals] = usePersist("chemicals", DEMO_CHEMICALS);
@@ -2507,13 +2534,13 @@ export default function App() {
   // ── CRUD — Parti
   const fontScale = fontScales[fontSizeKey]?.scale || 1;
 
-  const createParti = (parti) => {
+  const createParti = (parti, { takipFormu = false } = {}) => {
     const recete = recipes.find(r => r.id === parti.receteId);
     if (!recete) return;
 
     // Parti numarası mükerrer olamaz (elle değiştirilmiş olabilir)
     if (partiNoMukerrer(partiler, parti.partiNo)) {
-      alert(`"${parti.partiNo}" numaralı parti zaten var. Lütfen farklı bir numara girin.`);
+      uyari(`"${parti.partiNo}" numaralı parti zaten var. Lütfen farklı bir numara girin.`);
       return;
     }
 
@@ -2531,7 +2558,7 @@ export default function App() {
         eksikler.push(`• ${ch?.ad || "?"} — ${fmt2(eksik)} ${ch?.birim || ""} eksik`);
       }
     }
-    if (eksikler.length) alert(`⚠ Yetersiz stok (son lot numarası yazıldı):\n\n${eksikler.join("\n")}`);
+    if (eksikler.length) uyari(`⚠ Yetersiz stok (son lot numarası yazıldı):\n\n${eksikler.join("\n")}`);
 
     // Reçetenin o anki halini partiye kopyala — reçete sonradan değişse de rapor bozulmaz
     const receteSnapshot = {
@@ -2555,8 +2582,10 @@ export default function App() {
     }
 
     // Modal kapanışı ve önizleme aynı render'da (setTimeout focus'u bozuyordu)
+    // İşaretliyse reçete özeti kapanınca A5 ürün takip formu açılır
     setModal(null);
-    setPreview({ html: ozet.html, title: ozet.title });
+    const form = takipFormu ? buildTakipFormu({ recete, parti: yeniParti, mus }) : null;
+    setPreview({ html: ozet.html, title: ozet.title, sonraki: form ? { html: form.html, title: form.title } : null });
   };
 
   const deleteParti = id => askConfirm(
@@ -2577,20 +2606,19 @@ export default function App() {
       const sirali = [...sayfalar].sort((a, b) => (b.ad || "").toLocaleLowerCase("tr").includes("retenaj") - (a.ad || "").toLocaleLowerCase("tr").includes("retenaj"));
       let plan = null;
       for (const sf of sirali) { plan = satinalmaAktarimPlani(sf.satirlar, partiler); if (!plan.hata) { plan.sayfa = sf.ad; break; } }
-      if (!plan || plan.hata) { alert(plan?.hata || "Dosyada sayfa bulunamadı."); return; }
+      if (!plan || plan.hata) { uyari(plan?.hata || "Dosyada sayfa bulunamadı."); return; }
       plan.dosya = file.name;
       setModal({ type: "satinalmaAktar", data: plan });
     } catch (err) {
-      alert("Excel dosyası okunamadı:\n" + err.message);
+      uyari("Excel dosyası okunamadı:\n" + err.message);
     }
   };
   const satinalmaUygula = degisiklikler => {
     const m = new Map(degisiklikler.map(d => [d.partiId, d.yeni]));
     setPartiler(p => p.map(x => m.has(x.id) ? { ...x, satinalmaPartiNo: m.get(x.id) } : x));
     setModal(null);
-    alert(`✓ ${degisiklikler.length} partiye satınalma parti numarası kaydedildi.`);
+    uyari(`✓ ${degisiklikler.length} partiye satınalma parti numarası kaydedildi.`);
   };
-  const updatePartiDurum = (id, durum) => setPartiler(p => p.map(x => x.id === id ? { ...x, durum } : x));
 
   // ── CRUD — Kimyasal / Lot
   const saveChemical   = ch  => { setChemicals(p => p.find(c => c.id === ch.id) ? p.map(c => c.id === ch.id ? ch : c) : [...p, { ...ch, id: newId() }]); setModal(null); };
@@ -2602,7 +2630,7 @@ export default function App() {
     const lotNo = (lot.lotNo || "").trim();
     const isEdit = eskiLotNo != null;
     if ((ch.lotlar || []).some(l => l.lotNo === lotNo && l.lotNo !== eskiLotNo)) {
-      alert(`${ch.ad} için "${lotNo}" lot numarası zaten var.`);
+      uyari(`${ch.ad} için "${lotNo}" lot numarası zaten var.`);
       return;
     }
     // Lot Takip ekranından gelen görüntü alanlarını (kimyasal adı, kod…) lota kaydetme
@@ -2643,6 +2671,11 @@ export default function App() {
   const deleteCustomer = id  => askConfirm("Bu müşteriyi silmek istediğinize emin misiniz?", () => { setCustomers(p => p.filter(c => c.id !== id)); setConfirm(null); });
 
   // Parti reçete özeti önizlemesi (parti listesi ve parti detayından)
+  const takipFormuOnizle = (parti) => {
+    const recete = recipes.find(r => r.id === parti.receteId);
+    const mus    = customers.find(c => c.id === parti.musteriId);
+    setPreview(buildTakipFormu({ recete, parti, mus }));
+  };
   const partiOzetiOnizle = (parti) => {
     const recete = recipes.find(r => r.id === parti.receteId);
     const mus    = customers.find(c => c.id === parti.musteriId);
@@ -2671,19 +2704,19 @@ export default function App() {
   };
 
   const yukle = (file) => {
-    if (!file) { alert("Dosya seçilmedi."); return; }
+    if (!file) { uyari("Dosya seçilmedi."); return; }
     const reader = new FileReader();
-    reader.onerror = () => alert("Dosya okunamadı. Dosya bozuk olabilir.");
+    reader.onerror = () => uyari("Dosya okunamadı. Dosya bozuk olabilir.");
     reader.onload = e => {
       let data;
       try {
         data = JSON.parse(e.target.result);
       } catch (err) {
-        alert("Geçersiz JSON dosyası:\n" + err.message);
+        uyari("Geçersiz JSON dosyası:\n" + err.message);
         return;
       }
       if (!data || typeof data !== "object") {
-        alert("Geçersiz yedek dosyası.");
+        uyari("Geçersiz yedek dosyası.");
         return;
       }
 
@@ -2764,7 +2797,7 @@ export default function App() {
         )}
         {tab === "ozet"     && <OzetEkrani chemicals={chemicals} recipes={recipes} partiler={partiler} customers={customers} setTab={setTab} />}
         {tab === "recete"   && <ReceteSayfasi recipes={recipes} chemicals={chemicals} ro={ro} onNew={() => setModal({ type: "recete" })} onEdit={r => setModal({ type: "recete", data: r })} onDelete={deleteRecipe} onView={r => setModal({ type: "receteDetay", data: r })} onPartiOlustur={r => setModal({ type: "parti", data: { receteId: r.id } })} />}
-        {tab === "parti"    && <PartiSayfasi partiler={partiler} recipes={recipes} chemicals={chemicals} customers={customers} ro={ro} onNew={() => setModal({ type: "parti" })} onView={p => setModal({ type: "partiDetay", data: p })} onDurumGuncelle={updatePartiDurum} onDelete={deleteParti} onRapor={partiOzetiOnizle} onSatinalmaAktar={satinalmaAktar} />}
+        {tab === "parti"    && <PartiSayfasi partiler={partiler} recipes={recipes} chemicals={chemicals} customers={customers} ro={ro} onNew={() => setModal({ type: "parti" })} onView={p => setModal({ type: "partiDetay", data: p })} onDelete={deleteParti} onRapor={partiOzetiOnizle} onTakipFormu={takipFormuOnizle} onSatinalmaAktar={satinalmaAktar} />}
         {tab === "stok"     && <StokTakip chemicals={chemicals} suppliers={suppliers} ro={ro} onNew={() => setModal({ type: "kimyasal" })} onEdit={ch => setModal({ type: "kimyasal", data: ch })} onDelete={deleteChemical} onLotEkle={ch => setModal({ type: "lot", data: ch })} />}
         {tab === "lotlar"   && <LotTakip chemicals={chemicals} partiler={partiler} ro={ro}
           onLotEdit={(chId, lot) => {
@@ -2782,7 +2815,7 @@ export default function App() {
       {modal?.type === "recete"      && <ReceteModal      data={modal.data} chemicals={chemicals} onSave={saveRecipe}   onClose={() => setModal(null)} />}
       {modal?.type === "receteDetay" && <ReceteDetayModal data={modal.data} chemicals={chemicals} onOzet={receteOzetiOnizle} onClose={() => setModal(null)} />}
       {modal?.type === "parti"       && <PartiModal       data={modal.data} recipes={recipes} chemicals={chemicals} customers={customers} partiler={partiler} onSave={createParti} onClose={() => setModal(null)} />}
-      {modal?.type === "partiDetay"  && <PartiDetayModal  data={modal.data} recipes={recipes} chemicals={chemicals} suppliers={suppliers} customers={customers} onOzet={partiOzetiOnizle} onSatinalmaKaydet={satinalmaKaydet} onClose={() => setModal(null)} />}
+      {modal?.type === "partiDetay"  && <PartiDetayModal  data={modal.data} recipes={recipes} chemicals={chemicals} suppliers={suppliers} customers={customers} onOzet={partiOzetiOnizle} onTakipFormu={takipFormuOnizle} onSatinalmaKaydet={satinalmaKaydet} onClose={() => setModal(null)} />}
       {modal?.type === "satinalmaAktar" && <SatinalmaAktarModal plan={modal.data} onUygula={satinalmaUygula} onClose={() => setModal(null)} />}
       {modal?.type === "kimyasal"    && <KimyasalModal    data={modal.data} suppliers={suppliers} onSave={saveChemical} onClose={() => setModal(null)} />}
       {modal?.type === "lot"         && <LotEkleModal     data={modal.data} editLot={modal.editLot} onSave={saveLot} onClose={() => setModal(null)} />}
@@ -2818,7 +2851,8 @@ export default function App() {
         onClose={() => setModal(null)}
       />}
 
-      {preview && <PreviewModal html={preview.html} title={preview.title} onClose={() => setPreview(null)} />}
+      {preview && <PreviewModal key={preview.title} html={preview.html} title={preview.title} sonrakiBaslik={preview.sonraki ? "🗒 Takip Formu" : null} onClose={onizlemeKapat} />}
+      {uyariKuyrugu.length > 0 && <UyariDialog key={uyariKuyrugu[0].id} mesaj={uyariKuyrugu[0].mesaj} onKapat={() => setUyariKuyrugu(q => q.slice(1))} />}
     </div>
   );
 }

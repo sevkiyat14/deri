@@ -16,6 +16,9 @@ contextBridge.exposeInMainWorld('retanpro', {
   // Klasör yolunu öğren
   getPartiFolder: () => ipcRenderer.invoke('get-parti-folder'),
 
+  // Yerel pencere sonrası klavye odağını tazele (Windows cursor donması)
+  odakYenile: () => ipcRenderer.invoke('odak-yenile'),
+
   // Pencere modu (normal / maximize / fullscreen)
   setWindowMode: (mode) => ipcRenderer.invoke('set-window-mode', mode),
 

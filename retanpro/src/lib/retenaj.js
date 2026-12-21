@@ -2,7 +2,7 @@
 
 import { partiRecetesi } from "./rapor.js";
 
-// Kalınlık aralıkları (Excel'deki "0.81 - 1.20 mm" biçimi, 0,40 mm adımlarla)
+// Rapordaki kalınlık aralıkları (Excel'deki "0.81 - 1.20 mm" biçimi, 0,40 mm adımlarla)
 export const KALINLIK_ARALIKLARI = [
   "0.41 - 0.80 mm",
   "0.81 - 1.20 mm",
@@ -16,18 +16,36 @@ export const SEKTORLER     = ["Ayakkabı", "Saraciye", "Konfeksiyon", "Döşemel
 export const GIRDI_TURLERI = ["Kromlu Deri", "Wet-White", "Crust"];
 export const CIKTI_TURLERI = ["Bitmiş Deri", "Crust"];
 
-// Eski partilerde kalınlık sayı olarak girilmişti (ör. 1.2) → aralığa çevir
+// Yeni parti formunda seçilen ayrıntılı kalınlıklar (0,1 mm adımlarla); elle de yazılabilir
+export const KALINLIK_SECENEKLERI = Array.from({ length: 13 }, (_, i) => {
+  const alt = (7 + i) / 10, ust = (8 + i) / 10;
+  return `${alt.toFixed(1)} - ${ust.toFixed(1)} mm`;
+});
+
+// "1.0 - 1.1 mm", "1,25", "1.2-1.4" → sayılar
+const kalinlikSayilari = v => (String(v ?? "").replace(/,/g, ".").match(/\d+(?:\.\d+)?/g) || []).map(Number);
+
+// Partide görünen kalınlık (girildiği gibi, sonuna mm)
+export function kalinlikGoster(v) {
+  const s = String(v ?? "").trim();
+  if (!s) return "";
+  return /mm\s*$/i.test(s) || !/\d/.test(s) ? s : `${s} mm`;
+}
+
+// Rapor için: ayrıntılı kalınlığın orta noktası hangi rapor aralığına düşüyorsa o
+// (ör. "1.0 - 1.1 mm" → 1.05 → "0.81 - 1.20 mm"; eski "1.2" → "0.81 - 1.20 mm")
 export function kalinlikAraligi(v) {
-  if (v === null || v === undefined || String(v).trim() === "") return "";
-  const s = String(v).trim();
-  if (s.includes("-")) return s;
-  const n = parseFloat(s.replace(",", "."));
-  if (isNaN(n)) return s;
+  const s = String(v ?? "").trim();
+  if (!s) return "";
+  if (KALINLIK_ARALIKLARI.includes(s)) return s;
+  const n = kalinlikSayilari(s);
+  if (!n.length) return s;
+  const orta = n.length >= 2 ? (n[0] + n[1]) / 2 : n[0];
   for (const a of KALINLIK_ARALIKLARI) {
-    const [alt, ust] = a.replace(" mm", "").split(" - ").map(Number);
-    if (n >= alt - 0.005 && n <= ust + 0.005) return a;
+    const [alt, ust] = kalinlikSayilari(a);
+    if (orta >= alt - 0.0099 && orta <= ust + 0.0049) return a;
   }
-  return `${n} mm`;
+  return kalinlikGoster(s); // aralıkların dışında: girildiği gibi
 }
 
 // Reçetedeki "Beklenen m² (100 kg için)" × parti kg / 100
@@ -64,11 +82,11 @@ export const RETENAJ_EK_SUTUNLAR = [
   { baslik: "Beklenen m² / 100 kg",  genislik: 11,  tip: "sayi",  ek: true },
   { baslik: "Müşteri No",            genislik: 11,  tip: "metin", ek: true },
   { baslik: "Deri Kodu",             genislik: 13,  tip: "metin", ek: true },
+  { baslik: "Kalınlık (detay)",      genislik: 12,  tip: "metin", ek: true },
   { baslik: "Renk",                  genislik: 12,  tip: "metin", ek: true },
   { baslik: "Yöre",                  genislik: 11,  tip: "metin", ek: true },
   { baslik: "Dolap No",              genislik: 9,   tip: "metin", ek: true },
   { baslik: "Teknisyen",             genislik: 14,  tip: "metin", ek: true },
-  { baslik: "Durum",                 genislik: 12,  tip: "metin", ek: true },
   { baslik: "Notlar",                genislik: 30,  tip: "metin", ek: true },
 ];
 
@@ -83,11 +101,11 @@ export function retenajEkSatiri(p, { recipes, customers }) {
     recete?.tahminiM2 ?? "",
     mus?.no || "",
     p.deriKod || "",
+    kalinlikGoster(p.kalinlik),
     p.renk || "",
     p.yore || "",
     p.dolapNo || "",
     p.teknisyen || "",
-    p.durum || "",
     p.notlar || "",
   ];
 }

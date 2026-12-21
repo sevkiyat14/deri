@@ -116,6 +116,15 @@ ipcMain.handle('open-backup-folder', async () => {
 })
 
 // Pencere modu — tercihi kaydet ve aktif pencereye uygula
+// Yerel pencereler (yazdır, dosya seç) kapandıktan sonra klavye odağını tazele
+ipcMain.handle('odak-yenile', (e) => {
+  const w = BrowserWindow.fromWebContents(e.sender)
+  if (!w || w.isDestroyed()) return
+  w.blur()
+  w.focus()
+  w.webContents.focus()
+})
+
 ipcMain.handle('set-window-mode', async (_, mode) => {
   try {
     const cfgPath = path.join(app.getPath('userData'), 'window-mode.txt')
