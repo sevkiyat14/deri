@@ -15,7 +15,14 @@
     "productName": "RetanPro",
     "copyright": "Copyright © 2025 RetanPro",
     "win": {
-      "target": [{ "target": "nsis", "arch": ["x64"] }],
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
       "icon": "public/icon.ico",
       "signAndEditExecutable": false
     },
@@ -25,13 +32,23 @@
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "RetanPro",
-      "installerLanguages": ["tr_TR", "en_US"],
+      "installerLanguages": [
+        "tr_TR",
+        "en_US"
+      ],
       "language": "1055"
     },
-    "files": ["dist/**/*", "electron/**/*", "package.json"],
-    "directories": { "output": "release" }
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "package.json"
+    ],
+    "directories": {
+      "output": "release"
+    }
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0",
     "react": "^18.2.0",
     "react-dom": "^18.2.0"
   },

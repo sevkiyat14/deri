@@ -8,6 +8,7 @@ import { useVeriSenkron } from "./lib/veriSenkron.js";
 import { buildHtmlDoc, buildReceteOzeti, buildReceteOzetiCSV, buildTakipFormu, partiRecetesi } from "./lib/rapor.js";
 import { exportXlsx, readXlsx } from "./lib/xlsx.js";
 import { uyari, uyariKaydet, odakYenile } from "./lib/uyari.js";
+import { baglamOlustur, tokenTahmini, maliyetTahmini, ORNEK_SORULAR, ASISTAN_PARTI_SINIRI } from "./lib/asistan.js";
 import { RETENAJ_SUTUNLARI, RETENAJ_EK_SUTUNLAR, retenajEkSatiri, retenajSatiri, kalinlikAraligi, kalinlikGoster, beklenenM2, URUN_HATLARI, satinalmaAktarimPlani, KALINLIK_SECENEKLERI, SEKTORLER, GIRDI_TURLERI, CIKTI_TURLERI } from "./lib/retenaj.js";
 
 // ─── LOCAL STORAGE HOOK ───────────────────────────────────────────────────────
@@ -1340,7 +1341,7 @@ function ReceteModal({ data, chemicals, onSave, onClose }) {
   );
 }
 
-function ReceteDetayModal({ data, chemicals, onClose, onOzet }) {
+function ReceteDetayModal({ data, chemicals, onClose, onOzet, onAsistan }) {
   const getName  = id => chemicals.find(x => x.id === id)?.ad || "?";
   const getBirim = id => chemicals.find(x => x.id === id)?.birim || "";
   const getCh    = id => chemicals.find(x => x.id === id);
@@ -1406,6 +1407,7 @@ function ReceteDetayModal({ data, chemicals, onClose, onOzet }) {
       </div>
       <div style={s.mFoot}>
         <button style={s.btnSecondary} onClick={onClose}>Kapat</button>
+        {onAsistan && <button style={s.btnSecondary} onClick={() => onAsistan(data)} data-alan="asistana-sor">🤖 Asistana Sor</button>}
         <button style={{ ...s.btnPrimary, background: c.lotBg, color: c.lotText }} onClick={handleOzet}>📄 Reçete Özeti Yazdır</button>
       </div>
     </ModalWrap>
@@ -1796,6 +1798,8 @@ function KimyasalModal({ data, suppliers, onSave, onClose }) {
           <input style={s.input} value={f.uretici || ""} onChange={e => set("uretici", e.target.value)} placeholder="Boşsa tedarikçi adı yazılır" />
         </div>
       </div>
+      <label style={s.label}>Açıklama / Ürün Tipi</label>
+      <input style={s.input} value={f.aciklama || ""} onChange={e => set("aciklama", e.target.value)} placeholder="ör. akrilik sentetik tanen, sülfitlenmiş balık yağı (asistan bu bilgiyi kullanır)" data-alan="kimyasal-aciklama" />
 
       {!data && (
         <div style={{ marginTop: 14, border: `1px solid ${c.borderSoft}`, borderRadius: 10, overflow: "hidden" }}>
@@ -2007,7 +2011,356 @@ function DriveAyarKarti({ senkron, askConfirm, kapatConfirm }) {
 
 // ─── AYARLAR SAYFASI ─────────────────────────────────────────────────────────
 
-function AyarlarSayfasi({ themeKey, setThemeKey, fontSizeKey, setFontSizeKey, paraBirimi, setParaBirimi, pencereModu, setPencereModu, onLisansSifirla, senkron, askConfirm, kapatConfirm }) {
+// ─── YAPAY ZEKÂ ASİSTANI ─────────────────────────────────────────────────────
+
+// Basit ve güvenli Markdown gösterimi (HTML enjekte etmeden React öğeleriyle)
+function mdSatirIci(metin, anahtar) {
+  const parcalar = String(metin).split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+  return parcalar.map((p, i) => {
+    if (/^\*\*[^*]+\*\*$/.test(p)) return <strong key={`${anahtar}-${i}`} style={{ color: c.text }}>{p.slice(2, -2)}</strong>;
+    if (/^`[^`]+`$/.test(p)) return <code key={`${anahtar}-${i}`} style={{ background: c.chipBg, border: `1px solid ${c.borderSoft}`, borderRadius: 4, padding: "0 4px", fontSize: "0.92em" }}>{p.slice(1, -1)}</code>;
+    return p;
+  });
+}
+
+function MdMetin({ metin }) {
+  const satirlar = String(metin || "").split("\n");
+  const bloklar = [];
+  let i = 0;
+  while (i < satirlar.length) {
+    const sat = satirlar[i];
+    const t = sat.trim();
+    if (t.startsWith("```")) {
+      const kod = [];
+      i++;
+      while (i < satirlar.length && !satirlar[i].trim().startsWith("```")) { kod.push(satirlar[i]); i++; }
+      i++;
+      bloklar.push(<pre key={bloklar.length} style={{ background: c.chipBg, border: `1px solid ${c.borderSoft}`, borderRadius: 6, padding: 10, overflowX: "auto", fontSize: 12, margin: "6px 0" }}>{kod.join("\n")}</pre>);
+      continue;
+    }
+    if (t.startsWith("|")) {
+      const tablo = [];
+      while (i < satirlar.length && satirlar[i].trim().startsWith("|")) { tablo.push(satirlar[i].trim()); i++; }
+      const hucreler = s2 => s2.replace(/^\|/, "").replace(/\|$/, "").split("|").map(h => h.trim());
+      const ayirici = r => /^\|?[\s:|-]+\|?$/.test(r) && r.includes("-");
+      const govde = tablo.filter((r, k) => !(k === 1 && ayirici(r)));
+      const [bas, ...kalan] = govde;
+      bloklar.push(
+        <div key={bloklar.length} style={{ overflowX: "auto", margin: "6px 0" }}>
+          <table style={{ borderCollapse: "collapse", fontSize: 12 }}>
+            <thead><tr>{hucreler(bas).map((h, k) => <th key={k} style={{ border: `1px solid ${c.border}`, padding: "4px 8px", background: c.badgeBg, color: c.text, textAlign: "left" }}>{mdSatirIci(h, k)}</th>)}</tr></thead>
+            <tbody>{kalan.map((r, k) => <tr key={k}>{hucreler(r).map((h, m) => <td key={m} style={{ border: `1px solid ${c.border}`, padding: "4px 8px", verticalAlign: "top" }}>{mdSatirIci(h, m)}</td>)}</tr>)}</tbody>
+          </table>
+        </div>
+      );
+      continue;
+    }
+    const baslik = t.match(/^(#{1,4})\s+(.*)$/);
+    if (baslik) {
+      bloklar.push(<div key={bloklar.length} style={{ fontWeight: 800, color: c.text, fontSize: baslik[1].length <= 2 ? 15 : 14, margin: "10px 0 4px" }}>{mdSatirIci(baslik[2], "b")}</div>);
+      i++;
+      continue;
+    }
+    if (/^([-*•]|\d+[.)])\s+/.test(t)) {
+      const numarali = /^\d+[.)]\s+/.test(t);
+      const ogeler = [];
+      while (i < satirlar.length) {
+        const u = satirlar[i].trim();
+        if (/^([-*•]|\d+[.)])\s+/.test(u)) { ogeler.push({ girinti: /^\s{2,}/.test(satirlar[i]), metin: u.replace(/^([-*•]|\d+[.)])\s+/, "") }); i++; }
+        else if (u && ogeler.length && /^\s{2,}/.test(satirlar[i])) { ogeler[ogeler.length - 1].metin += " " + u; i++; }
+        else break;
+      }
+      const Liste = numarali ? "ol" : "ul";
+      bloklar.push(<Liste key={bloklar.length} style={{ margin: "4px 0", paddingLeft: 22 }}>{ogeler.map((o, k) => <li key={k} style={{ marginBottom: 2, marginLeft: o.girinti ? 16 : 0 }}>{mdSatirIci(o.metin, k)}</li>)}</Liste>);
+      continue;
+    }
+    if (t === "---" || t === "***") { bloklar.push(<hr key={bloklar.length} style={{ border: "none", borderTop: `1px solid ${c.border}`, margin: "8px 0" }} />); i++; continue; }
+    if (!t) { i++; continue; }
+    const paragraf = [];
+    while (i < satirlar.length) {
+      const u = satirlar[i].trim();
+      if (!u || u.startsWith("|") || u.startsWith("```") || /^#{1,4}\s/.test(u) || /^([-*•]|\d+[.)])\s+/.test(u)) break;
+      paragraf.push(u); i++;
+    }
+    bloklar.push(<p key={bloklar.length} style={{ margin: "4px 0" }}>{paragraf.map((p, k) => <React.Fragment key={k}>{k > 0 && <br />}{mdSatirIci(p, k)}</React.Fragment>)}</p>);
+  }
+  return <div style={{ lineHeight: 1.55 }}>{bloklar}</div>;
+}
+
+const BOS_SOHBET = { sistem: null, api: [], gorunen: [], maliyet: 0, baglamOzet: null };
+
+// Sohbet durumu App seviyesinde tutulur: sekme değişince sohbet kaybolmaz.
+function useAsistan() {
+  const api = typeof window !== "undefined" ? window.retanpro : null;
+  const destek = !!api?.asistanSor;
+  const [sohbet, setSohbet] = useState(BOS_SOHBET);
+  const [bekleyen, setBekleyen] = useState(null); // { istekId, metin, dusunuyor }
+  const istekRef = React.useRef(null);
+  const sohbetRef = React.useRef(sohbet);
+  sohbetRef.current = sohbet;
+
+  useEffect(() => {
+    if (!destek || !api.onAsistanAkis) return undefined;
+    return api.onAsistanAkis(v => {
+      if (v.istekId !== istekRef.current) return;
+      setBekleyen(b => b && b.istekId === v.istekId
+        ? { ...b, metin: b.metin + (v.metin || ""), dusunuyor: v.dusunuyor ? true : (v.metin ? false : b.dusunuyor) }
+        : b);
+    });
+  }, [destek, api]);
+
+  // baglamFn: sohbetin ilk sorusunda bir kez çağrılır, sonra metin sabit kalır
+  const gonder = useCallback(async (soru, baglamFn) => {
+    const metin = String(soru || "").trim();
+    if (!destek || !metin || istekRef.current) return false;
+    const mevcut = sohbetRef.current;
+    let sistem = mevcut.sistem;
+    let baglamOzet = mevcut.baglamOzet;
+    if (!sistem) { const b = baglamFn(); sistem = b.metin; baglamOzet = b.ozet; }
+    const gecmis = [...mevcut.api, { role: "user", content: metin }];
+    const istekId = newId();
+    istekRef.current = istekId;
+    setSohbet(s => ({ ...s, sistem, baglamOzet, gorunen: [...s.gorunen, { id: istekId + "-k", rol: "kullanici", metin }] }));
+    setBekleyen({ istekId, metin: "", dusunuyor: false });
+    let sonuc;
+    try {
+      sonuc = await api.asistanSor(istekId, sistem, gecmis);
+    } catch (e) {
+      sonuc = { tamam: false, mesaj: "Asistana ulaşılamadı: " + (e?.message || e) };
+    }
+    istekRef.current = null;
+    setBekleyen(null);
+    if (sonuc?.tamam) {
+      setSohbet(s => ({
+        ...s,
+        api: [...gecmis, { role: "assistant", content: sonuc.icerik }], // yanıt aynen geçmişe eklenir
+        gorunen: [...s.gorunen, { id: istekId + "-a", rol: "asistan", metin: sonuc.metin, kesildi: sonuc.kesildi }],
+        maliyet: s.maliyet + maliyetTahmini(sonuc.kullanim),
+      }));
+      return true;
+    }
+    // Başarısız soru geçmişe eklenmez; kullanıcı tekrar sorabilir
+    setSohbet(s => ({ ...s, gorunen: [...s.gorunen, { id: istekId + "-h", rol: "hata", metin: sonuc?.mesaj || "Bilinmeyen hata", soru: metin, durduruldu: sonuc?.durduruldu }] }));
+    return false;
+  }, [destek, api]);
+
+  const durdur = useCallback(() => { if (istekRef.current) api?.asistanDurdur?.(istekRef.current); }, [api]);
+  const yeniSohbet = useCallback(() => { if (!istekRef.current) setSohbet(BOS_SOHBET); }, []);
+
+  return { destek, sohbet, bekleyen, gonder, durdur, yeniSohbet };
+}
+
+function AsistanSayfasi({ asistan, veri, ayar, recipes, seciliRecete, setSeciliRecete, setTab }) {
+  const { destek, sohbet, bekleyen, gonder, durdur, yeniSohbet } = asistan;
+  const [durum, setDurum] = useState(null);
+  const [girdi, setGirdi] = useState("");
+  const listeRef = React.useRef(null);
+  const girdiRef = React.useRef(null);
+
+  useEffect(() => {
+    if (!destek) return;
+    window.retanpro.asistanDurum().then(setDurum).catch(() => setDurum({ anahtarVar: false }));
+  }, [destek]);
+
+  useEffect(() => {
+    const el = listeRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [sohbet.gorunen.length, bekleyen?.metin, bekleyen?.dusunuyor]);
+
+  const baglamFn = () => {
+    const metin = baglamOlustur(veri, ayar);
+    return { metin, ozet: { kimyasal: veri.chemicals.length, recete: veri.recipes.length, parti: Math.min(veri.partiler.length, ASISTAN_PARTI_SINIRI), token: tokenTahmini(metin) } };
+  };
+
+  const sor = async (metin) => {
+    const soru = String(metin ?? girdi).trim();
+    if (!soru || bekleyen) return;
+    const r = seciliRecete ? recipes.find(x => x.id === seciliRecete) : null;
+    const tamSoru = r ? `[Soru şu reçeteyle ilgili: ${r.kod} — ${r.ad} (${r.versiyon})]\n${soru}` : soru;
+    setGirdi("");
+    const ok = await gonder(tamSoru, baglamFn);
+    if (!ok) setGirdi(g => g || soru);
+    setTimeout(() => girdiRef.current?.focus(), 0);
+  };
+
+  const yeni = () => { yeniSohbet(); setGirdi(""); setTimeout(() => girdiRef.current?.focus(), 0); };
+
+  if (!destek) {
+    return (
+      <div style={s.page}>
+        <h1 style={s.pageTitle}>🤖 Asistan</h1>
+        <div style={{ ...s.dashCard, marginTop: 14 }}>Yapay zekâ asistanı yalnızca masaüstü (Windows) uygulamasında çalışır.</div>
+      </div>
+    );
+  }
+
+  const anahtarYok = durum && !durum.anahtarVar;
+  const ozet = sohbet.baglamOzet;
+  const kisaltSoru = m => m.replace(/^\[Soru şu reçeteyle ilgili: ([^\]]+)\]\n/, "📋 $1 — ");
+
+  return (
+    <div style={{ ...s.page, display: "flex", flexDirection: "column", height: "100vh", boxSizing: "border-box", paddingBottom: 16 }}>
+      <div style={s.pageHead}>
+        <div>
+          <h1 style={s.pageTitle}>🤖 Asistan</h1>
+          <p style={s.pageSub}>Reçeteler, stok ve partiler hakkında Claude'a danışın — öneriler deneme partisiyle doğrulanmalıdır</p>
+        </div>
+        <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+          {sohbet.maliyet > 0 && <span style={{ fontSize: 12, color: c.dim }} title="Anthropic fiyatlarına göre kaba tahmin" data-alan="asistan-maliyet">Bu sohbet: ~${sohbet.maliyet.toFixed(2)}</span>}
+          <button style={s.btnSecondary} onClick={yeni} disabled={!!bekleyen} data-alan="asistan-yeni">↺ Yeni Sohbet</button>
+        </div>
+      </div>
+
+      {anahtarYok && (
+        <div style={{ ...s.dashCard, borderColor: c.pctText + "66", marginBottom: 12 }} data-alan="asistan-anahtar-yok">
+          <b>API anahtarı girilmemiş.</b> Yönetici, <span style={{ color: c.accent, cursor: "pointer", textDecoration: "underline" }} onClick={() => setTab("ayarlar")}>Ayarlar → Yapay Zekâ Asistanı</span> bölümünden Anthropic API anahtarını girmelidir.
+        </div>
+      )}
+
+      <div ref={listeRef} style={{ flex: 1, overflowY: "auto", background: c.subtle, border: `1px solid ${c.border}`, borderRadius: 10, padding: 14, minHeight: 200 }} data-alan="asistan-liste">
+        {sohbet.gorunen.length === 0 && !bekleyen && (
+          <div style={{ color: c.muted, fontSize: 13 }}>
+            <p style={{ marginTop: 0 }}>Bir soru yazın veya örneklerden birini seçin. Asistan programdaki kimyasalları, stokları, reçeteleri ve son partileri görür; veri değiştiremez.</p>
+            <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 10 }}>
+              {ORNEK_SORULAR.map(q => (
+                <button key={q} disabled={anahtarYok} onClick={() => sor(q)} style={{ ...s.btnSm, textAlign: "left", padding: "8px 12px", whiteSpace: "normal", opacity: anahtarYok ? 0.5 : 1 }}>💬 {q}</button>
+              ))}
+            </div>
+          </div>
+        )}
+        {sohbet.gorunen.map(m => (
+          <div key={m.id} style={{ display: "flex", justifyContent: m.rol === "kullanici" ? "flex-end" : "flex-start", marginBottom: 10 }}>
+            <div data-alan={`asistan-mesaj-${m.rol}`} style={{
+              maxWidth: "85%", padding: "9px 13px", borderRadius: 10, fontSize: 13,
+              background: m.rol === "kullanici" ? c.badgeBg : m.rol === "hata" ? c.dangerBg : c.card,
+              color: m.rol === "hata" ? c.dangerText : c.textSoft,
+              border: `1px solid ${m.rol === "kullanici" ? c.primary + "55" : c.border}`,
+              whiteSpace: m.rol === "kullanici" ? "pre-wrap" : "normal",
+            }}>
+              {m.rol === "kullanici" && kisaltSoru(m.metin)}
+              {m.rol === "asistan" && <><MdMetin metin={m.metin} />{m.kesildi && <div style={{ fontSize: 11, color: c.pctText, marginTop: 6 }}>⚠ Yanıt uzunluk sınırında kesildi. "Devam et" yazabilirsiniz.</div>}</>}
+              {m.rol === "hata" && <>⚠ {m.metin}</>}
+            </div>
+          </div>
+        ))}
+        {bekleyen && (
+          <div style={{ display: "flex", marginBottom: 10 }}>
+            <div style={{ maxWidth: "85%", padding: "9px 13px", borderRadius: 10, fontSize: 13, background: c.card, color: c.textSoft, border: `1px solid ${c.border}` }} data-alan="asistan-bekleyen">
+              {bekleyen.metin ? <MdMetin metin={bekleyen.metin} /> : <span style={{ color: c.dim }}>{bekleyen.dusunuyor ? "🤔 Düşünüyor…" : "⏳ Veriler inceleniyor…"}</span>}
+            </div>
+          </div>
+        )}
+      </div>
+
+      <div style={{ marginTop: 10 }}>
+        <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 6, flexWrap: "wrap" }}>
+          <label style={{ fontSize: 12, color: c.muted }}>Reçete:</label>
+          <select style={{ ...s.input, width: "auto", minWidth: 220, marginBottom: 0, padding: "5px 8px" }} value={seciliRecete || ""} onChange={e => setSeciliRecete(e.target.value ? Number(e.target.value) : null)} data-alan="asistan-recete">
+            <option value="">— Genel soru —</option>
+            {recipes.map(r => <option key={r.id} value={r.id}>{r.kod} — {r.ad} ({r.versiyon})</option>)}
+          </select>
+          <span style={{ fontSize: 11, color: c.dim, marginLeft: "auto" }}>
+            {ozet
+              ? `Bu sohbetteki veriler: ${ozet.kimyasal} kimyasal, ${ozet.recete} reçete, ${ozet.parti} parti (~${Math.max(1, Math.round(ozet.token / 1000))} bin token)`
+              : `Gönderilecek: ${veri.chemicals.length} kimyasal, ${veri.recipes.length} reçete, ${Math.min(veri.partiler.length, ASISTAN_PARTI_SINIRI)} parti · müşteri adları ${ayar.musteriAdlari ? "dahil" : "gizli"}`}
+          </span>
+        </div>
+        <div style={{ display: "flex", gap: 8, alignItems: "flex-end" }}>
+          <textarea
+            ref={girdiRef}
+            style={{ ...s.input, flex: 1, minHeight: 54, maxHeight: 160, resize: "vertical", marginBottom: 0 }}
+            placeholder={anahtarYok ? "Önce API anahtarı girilmeli…" : "Sorunuzu yazın… (Enter: gönder, Shift+Enter: yeni satır)"}
+            value={girdi}
+            disabled={anahtarYok}
+            onChange={e => setGirdi(e.target.value)}
+            onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sor(); } }}
+            data-alan="asistan-girdi"
+          />
+          {bekleyen
+            ? <button style={{ ...s.btnPrimary, ...s.btnDanger }} onClick={durdur} data-alan="asistan-durdur">■ Durdur</button>
+            : <button style={{ ...s.btnPrimary, ...(anahtarYok || !girdi.trim() ? { opacity: 0.5 } : {}) }} disabled={anahtarYok || !girdi.trim()} onClick={() => sor()} data-alan="asistan-gonder">Gönder ➤</button>}
+        </div>
+        <p style={{ fontSize: 11, color: c.dim, margin: "6px 0 0" }}>
+          Sorular ve yukarıdaki veriler Anthropic'e (Claude) gönderilir. Veriler sohbet başında alınır; programda değişiklik yaptıysanız "Yeni Sohbet" ile güncel verilerle başlayın.
+        </p>
+      </div>
+    </div>
+  );
+}
+
+function AsistanAyarKarti({ yonetici, ayar, setAyar }) {
+  const api = typeof window !== "undefined" ? window.retanpro : null;
+  const destek = !!api?.asistanDurum;
+  const [durum, setDurum] = useState(null);
+  const [anahtar, setAnahtar] = useState("");
+  const [mesaj, setMesaj] = useState(null); // { ok, metin }
+  const [mesgul, setMesgul] = useState(false);
+
+  useEffect(() => { if (destek) api.asistanDurum().then(setDurum).catch(() => {}); }, [destek, api]);
+
+  const kaydet = async () => {
+    setMesgul(true); setMesaj(null);
+    const r = await api.asistanAnahtarKaydet(anahtar);
+    setMesgul(false);
+    if (!r.tamam) { setMesaj({ ok: false, metin: r.mesaj }); return; }
+    setAnahtar(""); setDurum(r);
+    setMesaj({ ok: true, metin: r.sifreli ? "Anahtar bu bilgisayarda şifreli olarak kaydedildi." : "Anahtar kaydedildi (bu sistemde şifreleme kullanılamadı)." });
+  };
+  const sil = async () => { setDurum(await api.asistanAnahtarSil()); setMesaj({ ok: true, metin: "Anahtar silindi." }); };
+  const test = async () => {
+    setMesgul(true); setMesaj(null);
+    const r = await api.asistanTest();
+    setMesgul(false);
+    setMesaj({ ok: r.tamam, metin: r.mesaj });
+  };
+
+  return (
+    <div style={{ ...s.dashCard, marginTop: 18 }} data-alan="asistan-ayar">
+      <h3 style={s.cardH}>🤖 Yapay Zekâ Asistanı (Claude)</h3>
+      {!destek ? (
+        <p style={{ color: c.mutedSoft, fontSize: 12 }}>Asistan yalnızca masaüstü uygulamasında kullanılabilir.</p>
+      ) : (
+        <>
+          <p style={{ color: c.mutedSoft, fontSize: 12, marginBottom: 10 }}>
+            Asistan için bir Anthropic API anahtarı gerekir (console.anthropic.com → API Keys). claude.ai aboneliğinden ayrıdır, kullandıkça ücretlendirilir.
+            Anahtar <b>yalnızca bu bilgisayarda</b> şifreli saklanır, Google Drive'daki veri dosyasına yazılmaz; her bilgisayarda ayrıca girilmelidir.
+          </p>
+          <div style={{ fontSize: 13, marginBottom: 10 }}>
+            Durum: {durum == null ? "…" : durum.anahtarVar
+              ? <span style={{ color: c.qtyText, fontWeight: 700 }} data-alan="asistan-durum">✓ Anahtar kayıtlı (…{durum.sonDort})</span>
+              : <span style={{ color: c.pctText, fontWeight: 700 }} data-alan="asistan-durum">Anahtar girilmemiş</span>}
+          </div>
+          {yonetici ? (
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 10 }}>
+              <input type="password" autoComplete="off" style={{ ...s.input, flex: 1, minWidth: 260, marginBottom: 0 }} placeholder="sk-ant-…" value={anahtar} onChange={e => setAnahtar(e.target.value)} data-alan="asistan-anahtar" />
+              <button style={s.btnPrimary} disabled={mesgul || !anahtar.trim()} onClick={kaydet} data-alan="asistan-anahtar-kaydet">Kaydet</button>
+              {durum?.anahtarVar && <button style={s.btnSecondary} disabled={mesgul} onClick={test} data-alan="asistan-test">Bağlantıyı Test Et</button>}
+              {durum?.anahtarVar && <button style={{ ...s.btnSecondary, ...s.btnDanger }} disabled={mesgul} onClick={sil}>Anahtarı Sil</button>}
+            </div>
+          ) : (
+            <p style={{ color: c.mutedSoft, fontSize: 12 }}>Anahtarı yalnızca Yönetici girebilir.</p>
+          )}
+          {mesaj && <div style={{ fontSize: 12, marginBottom: 10, color: mesaj.ok ? c.qtyText : c.dangerText }} data-alan="asistan-ayar-mesaj">{mesaj.ok ? "✓ " : "⚠ "}{mesaj.metin}</div>}
+          <div style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: 13 }}>
+            <label style={{ display: "flex", gap: 8, alignItems: "center", cursor: yonetici ? "pointer" : "default" }}>
+              <input type="checkbox" disabled={!yonetici} checked={!!ayar.musteriAdlari} onChange={e => setAyar(a => ({ ...a, musteriAdlari: e.target.checked }))} data-alan="asistan-musteri" />
+              Müşteri adlarını gönder <span style={{ color: c.dim, fontSize: 11 }}>(kapalıyken yalnız müşteri numarası gider)</span>
+            </label>
+            <label style={{ display: "flex", gap: 8, alignItems: "center", cursor: yonetici ? "pointer" : "default" }}>
+              <input type="checkbox" disabled={!yonetici} checked={ayar.fiyatlar !== false} onChange={e => setAyar(a => ({ ...a, fiyatlar: e.target.checked }))} data-alan="asistan-fiyat" />
+              Kimyasal fiyatlarını gönder <span style={{ color: c.dim, fontSize: 11 }}>(maliyet soruları için)</span>
+            </label>
+          </div>
+          <p style={{ color: c.dim, fontSize: 11, marginTop: 10, marginBottom: 0 }}>
+            Model: {durum?.model || "claude-opus-5-6"} · Tahmini maliyet soru başına birkaç cent. API'ye gönderilen veriler varsayılan olarak model eğitiminde kullanılmaz; Anthropic bu modelde verileri 30 gün saklar.
+          </p>
+        </>
+      )}
+    </div>
+  );
+}
+
+function AyarlarSayfasi({ yonetici, asistanAyar, setAsistanAyar, themeKey, setThemeKey, fontSizeKey, setFontSizeKey, paraBirimi, setParaBirimi, pencereModu, setPencereModu, onLisansSifirla, senkron, askConfirm, kapatConfirm }) {
   const lisans = localStorage.getItem("rp_license") || "—";
 
   return (
@@ -2016,6 +2369,8 @@ function AyarlarSayfasi({ themeKey, setThemeKey, fontSizeKey, setFontSizeKey, pa
       <p style={s.pageSub}>Veri depolama (Google Drive), görünüm, font boyutu, para birimi, pencere modu ve lisans yönetimi</p>
 
       <DriveAyarKarti senkron={senkron} askConfirm={askConfirm} kapatConfirm={kapatConfirm} />
+
+      <AsistanAyarKarti yonetici={yonetici} ayar={asistanAyar} setAyar={setAsistanAyar} />
 
       {/* Tema */}
       <div style={{ ...s.dashCard, marginTop: 18, marginBottom: 18 }}>
@@ -2431,6 +2786,12 @@ export default function App() {
   const [suppliers, setSuppliers] = usePersist("suppliers", DEMO_SUPPLIERS);
   const [customers, setCustomers] = usePersist("customers", DEMO_CUSTOMERS);
 
+  // ── Yapay zekâ asistanı (sohbet sekme değişince kaybolmasın diye burada)
+  const [asistanAyar, setAsistanAyar] = usePersist("asistanAyar", { musteriAdlari: false, fiyatlar: true });
+  const [asistanRecete, setAsistanRecete] = useState(null);
+  const asistan = useAsistan();
+  const asistanVeri = React.useMemo(() => ({ chemicals, recipes, partiler, suppliers, customers }), [chemicals, recipes, partiler, suppliers, customers]);
+
   // ── Google Drive / ortak klasör senkronizasyonu
   const veri = React.useMemo(
     () => ({ chemicals, recipes, partiler, suppliers, customers, users }),
@@ -2738,6 +3099,7 @@ export default function App() {
     { id: "musteri",  icon: "👤", label: "Müşteriler"   },
     { id: "tedarik",  icon: "◉", label: "Tedarikçiler" },
     { id: "raporlar", icon: "▤", label: "Raporlar"     },
+    { id: "asistan",  icon: "🤖", label: "Asistan"     },
     { id: "ayarlar",  icon: "⚙", label: "Ayarlar"      },
   ];
 
@@ -2809,11 +3171,12 @@ export default function App() {
         {tab === "musteri"  && <MusteriSayfasi customers={customers} ro={ro} onNew={() => setModal({ type: "musteri" })} onEdit={c => setModal({ type: "musteri", data: c })} onDelete={deleteCustomer} />}
         {tab === "tedarik"  && <TedarikciSayfasi suppliers={suppliers} chemicals={chemicals} ro={ro} onNew={() => setModal({ type: "tedarikci" })} onEdit={sup => setModal({ type: "tedarikci", data: sup })} onDelete={deleteSupplier} />}
         {tab === "raporlar" && <Raporlar chemicals={chemicals} recipes={recipes} partiler={partiler} suppliers={suppliers} customers={customers} onYedekle={yedekle} onYukle={yukle} onPreview={genericOnizle} onSatinalmaAktar={satinalmaAktar} />}
-        {tab === "ayarlar"  && <AyarlarSayfasi themeKey={themeKey} setThemeKey={setThemeKey} fontSizeKey={fontSizeKey} setFontSizeKey={setFontSizeKey} paraBirimi={paraBirimi} setParaBirimi={setParaBirimi} pencereModu={pencereModu} setPencereModu={setPencereModu} onLisansSifirla={lisansSifirla} senkron={senkron} askConfirm={askConfirm} kapatConfirm={() => setConfirm(null)} />}
+        {tab === "asistan"  && <AsistanSayfasi asistan={asistan} veri={asistanVeri} ayar={asistanAyar} recipes={recipes} seciliRecete={asistanRecete} setSeciliRecete={setAsistanRecete} setTab={setTab} />}
+        {tab === "ayarlar"  && <AyarlarSayfasi yonetici={user.rol === "Yönetici"} asistanAyar={asistanAyar} setAsistanAyar={setAsistanAyar} themeKey={themeKey} setThemeKey={setThemeKey} fontSizeKey={fontSizeKey} setFontSizeKey={setFontSizeKey} paraBirimi={paraBirimi} setParaBirimi={setParaBirimi} pencereModu={pencereModu} setPencereModu={setPencereModu} onLisansSifirla={lisansSifirla} senkron={senkron} askConfirm={askConfirm} kapatConfirm={() => setConfirm(null)} />}
       </main>
 
       {modal?.type === "recete"      && <ReceteModal      data={modal.data} chemicals={chemicals} onSave={saveRecipe}   onClose={() => setModal(null)} />}
-      {modal?.type === "receteDetay" && <ReceteDetayModal data={modal.data} chemicals={chemicals} onOzet={receteOzetiOnizle} onClose={() => setModal(null)} />}
+      {modal?.type === "receteDetay" && <ReceteDetayModal data={modal.data} chemicals={chemicals} onOzet={receteOzetiOnizle} onAsistan={r => { setModal(null); setAsistanRecete(r.id); setTab("asistan"); }} onClose={() => setModal(null)} />}
       {modal?.type === "parti"       && <PartiModal       data={modal.data} recipes={recipes} chemicals={chemicals} customers={customers} partiler={partiler} onSave={createParti} onClose={() => setModal(null)} />}
       {modal?.type === "partiDetay"  && <PartiDetayModal  data={modal.data} recipes={recipes} chemicals={chemicals} suppliers={suppliers} customers={customers} onOzet={partiOzetiOnizle} onTakipFormu={takipFormuOnizle} onSatinalmaKaydet={satinalmaKaydet} onClose={() => setModal(null)} />}
       {modal?.type === "satinalmaAktar" && <SatinalmaAktarModal plan={modal.data} onUygula={satinalmaUygula} onClose={() => setModal(null)} />}

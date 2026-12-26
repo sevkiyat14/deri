@@ -2,6 +2,7 @@ const { app, BrowserWindow, Menu, shell, dialog, ipcMain } = require('electron')
 const path = require('path')
 const fs = require('fs')
 const os = require('os')
+const asistan = require('./asistan')
 
 const isDev = process.env.NODE_ENV === 'development'
 
@@ -328,6 +329,7 @@ function buildMenu() {
 app.whenReady().then(() => {
   buildMenu()
   veriIpcKaydet()
+  asistan.kaydet()
   createWindow()
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow() })
 })

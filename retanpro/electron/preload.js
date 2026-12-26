@@ -28,6 +28,18 @@ contextBridge.exposeInMainWorld('retanpro', {
   veriKlasorKaldir: () => ipcRenderer.invoke('veri-klasor-kaldir'),
   veriOku:          () => ipcRenderer.invoke('veri-oku'),
   veriYaz:          (json, beklenenRev, zorla = false) => ipcRenderer.invoke('veri-yaz', { json, beklenenRev, zorla }),
+  // Yapay zekâ asistanı (API anahtarı yalnız ana süreçte tutulur)
+  asistanDurum:         () => ipcRenderer.invoke('asistan-durum'),
+  asistanAnahtarKaydet: (anahtar) => ipcRenderer.invoke('asistan-anahtar-kaydet', anahtar),
+  asistanAnahtarSil:    () => ipcRenderer.invoke('asistan-anahtar-sil'),
+  asistanTest:          () => ipcRenderer.invoke('asistan-test'),
+  asistanSor:           (istekId, sistem, mesajlar) => ipcRenderer.invoke('asistan-sor', { istekId, sistem, mesajlar }),
+  asistanDurdur:        (istekId) => ipcRenderer.invoke('asistan-durdur', istekId),
+  onAsistanAkis: (cb) => {
+    const fn = (_, veri) => cb(veri)
+    ipcRenderer.on('asistan-akis', fn)
+    return () => ipcRenderer.removeListener('asistan-akis', fn)
+  },
   onVeriDisaridanDegisti: (cb) => {
     const fn = (_, bilgi) => cb(bilgi)
     ipcRenderer.on('veri-disaridan-degisti', fn)
