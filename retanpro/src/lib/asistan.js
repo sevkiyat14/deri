@@ -83,11 +83,29 @@ export function baglamOlustur({ chemicals = [], recipes = [], partiler = [], sup
 // Kaba token tahmini (Türkçe metin için ~3 karakter ≈ 1 token)
 export const tokenTahmini = metin => Math.round((metin || "").length / 3);
 
-// Kaba maliyet tahmini (USD). Fiyatlar: giriş $4 / 1M, önbellek okuma $0,20 / 1M,
-// önbelleğe yazma $5 / 1M, çıkış $20 / 1M token.
-export function maliyetTahmini(k) {
+// Seçilebilir modeller ve fiyatları (USD / 1M token: giriş, önbellek okuma,
+// önbelleğe yazma, çıkış). Haiku'da 100 bin token üstü istemlerde fiyat 5 katı.
+export const ASISTAN_MODELLERI = [
+  { id: "claude-haiku-5-5",  ad: "Claude Haiku 5.5",  not: "En ucuz — soru başına yaklaşık 0,1–0,5 cent", fiyat: [0.10, 0.01, 0.125, 0.50], uzunKat: 5 },
+  { id: "claude-sonnet-5-6", ad: "Claude Sonnet 5.6", not: "Orta — soru başına yaklaşık 1–5 cent",       fiyat: [2, 0.10, 2.5, 10] },
+  { id: "claude-opus-5-6",   ad: "Claude Opus 5.6",   not: "En yetenekli — soru başına yaklaşık 2–10 cent", fiyat: [4, 0.20, 5, 20] },
+];
+export const VARSAYILAN_MODEL = "claude-haiku-5-5";
+export const modelBilgi = id => ASISTAN_MODELLERI.find(m => m.id === id) || ASISTAN_MODELLERI.find(m => m.id === VARSAYILAN_MODEL);
+
+// Kaba maliyet tahmini (USD)
+export function maliyetTahmini(k, modelId) {
   if (!k) return 0;
-  return (k.giris * 4 + k.onbellekOkunan * 0.2 + k.onbellegeYazilan * 5 + k.cikis * 20) / 1e6;
+  const m = modelBilgi(modelId);
+  const toplamGiris = k.giris + k.onbellekOkunan + k.onbellegeYazilan;
+  const kat = m.uzunKat && toplamGiris > 100000 ? m.uzunKat : 1;
+  const [g, o, y, c] = m.fiyat;
+  return (kat * (k.giris * g + k.onbellekOkunan * o + k.onbellegeYazilan * y + k.cikis * c)) / 1e6;
+}
+
+// claude.ai'ye yapıştırılacak metin: talimat + veriler + soru
+export function claudeAiMetni(baglam, soru) {
+  return `${baglam}\n\n---\n\n# Sorum\n\n${soru}`;
 }
 
 export const ORNEK_SORULAR = [

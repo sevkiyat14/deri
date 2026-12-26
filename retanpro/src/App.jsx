@@ -8,7 +8,7 @@ import { useVeriSenkron } from "./lib/veriSenkron.js";
 import { buildHtmlDoc, buildReceteOzeti, buildReceteOzetiCSV, buildTakipFormu, partiRecetesi } from "./lib/rapor.js";
 import { exportXlsx, readXlsx } from "./lib/xlsx.js";
 import { uyari, uyariKaydet, odakYenile } from "./lib/uyari.js";
-import { baglamOlustur, tokenTahmini, maliyetTahmini, ORNEK_SORULAR, ASISTAN_PARTI_SINIRI } from "./lib/asistan.js";
+import { baglamOlustur, tokenTahmini, maliyetTahmini, ORNEK_SORULAR, ASISTAN_PARTI_SINIRI, ASISTAN_MODELLERI, VARSAYILAN_MODEL, modelBilgi, claudeAiMetni } from "./lib/asistan.js";
 import { RETENAJ_SUTUNLARI, RETENAJ_EK_SUTUNLAR, retenajEkSatiri, retenajSatiri, kalinlikAraligi, kalinlikGoster, beklenenM2, URUN_HATLARI, satinalmaAktarimPlani, KALINLIK_SECENEKLERI, SEKTORLER, GIRDI_TURLERI, CIKTI_TURLERI } from "./lib/retenaj.js";
 
 // ─── LOCAL STORAGE HOOK ───────────────────────────────────────────────────────
@@ -2087,7 +2087,7 @@ function MdMetin({ metin }) {
   return <div style={{ lineHeight: 1.55 }}>{bloklar}</div>;
 }
 
-const BOS_SOHBET = { sistem: null, api: [], gorunen: [], maliyet: 0, baglamOzet: null };
+const BOS_SOHBET = { sistem: null, model: null, api: [], gorunen: [], maliyet: 0, baglamOzet: null };
 
 // Sohbet durumu App seviyesinde tutulur: sekme değişince sohbet kaybolmaz.
 function useAsistan() {
@@ -2110,21 +2110,23 @@ function useAsistan() {
   }, [destek, api]);
 
   // baglamFn: sohbetin ilk sorusunda bir kez çağrılır, sonra metin sabit kalır
-  const gonder = useCallback(async (soru, baglamFn) => {
+  // model: sohbetin ilk sorusundaki model sohbet boyunca kullanılır
+  const gonder = useCallback(async (soru, baglamFn, istenenModel) => {
     const metin = String(soru || "").trim();
     if (!destek || !metin || istekRef.current) return false;
     const mevcut = sohbetRef.current;
     let sistem = mevcut.sistem;
     let baglamOzet = mevcut.baglamOzet;
     if (!sistem) { const b = baglamFn(); sistem = b.metin; baglamOzet = b.ozet; }
+    const model = mevcut.model || istenenModel || VARSAYILAN_MODEL;
     const gecmis = [...mevcut.api, { role: "user", content: metin }];
     const istekId = newId();
     istekRef.current = istekId;
-    setSohbet(s => ({ ...s, sistem, baglamOzet, gorunen: [...s.gorunen, { id: istekId + "-k", rol: "kullanici", metin }] }));
+    setSohbet(s => ({ ...s, sistem, baglamOzet, model, gorunen: [...s.gorunen, { id: istekId + "-k", rol: "kullanici", metin }] }));
     setBekleyen({ istekId, metin: "", dusunuyor: false });
     let sonuc;
     try {
-      sonuc = await api.asistanSor(istekId, sistem, gecmis);
+      sonuc = await api.asistanSor(istekId, sistem, gecmis, model);
     } catch (e) {
       sonuc = { tamam: false, mesaj: "Asistana ulaşılamadı: " + (e?.message || e) };
     }
@@ -2135,7 +2137,7 @@ function useAsistan() {
         ...s,
         api: [...gecmis, { role: "assistant", content: sonuc.icerik }], // yanıt aynen geçmişe eklenir
         gorunen: [...s.gorunen, { id: istekId + "-a", rol: "asistan", metin: sonuc.metin, kesildi: sonuc.kesildi }],
-        maliyet: s.maliyet + maliyetTahmini(sonuc.kullanim),
+        maliyet: s.maliyet + maliyetTahmini(sonuc.kullanim, model),
       }));
       return true;
     }
@@ -2146,16 +2148,21 @@ function useAsistan() {
 
   const durdur = useCallback(() => { if (istekRef.current) api?.asistanDurdur?.(istekRef.current); }, [api]);
   const yeniSohbet = useCallback(() => { if (!istekRef.current) setSohbet(BOS_SOHBET); }, []);
+  const bilgiEkle = useCallback((metin, soru) => setSohbet(s => ({ ...s, gorunen: [...s.gorunen,
+    ...(soru ? [{ id: newId() + "-k", rol: "kullanici", metin: soru }] : []),
+    { id: newId() + "-b", rol: "bilgi", metin }] })), []);
 
-  return { destek, sohbet, bekleyen, gonder, durdur, yeniSohbet };
+  return { destek, sohbet, bekleyen, gonder, durdur, yeniSohbet, bilgiEkle };
 }
 
 function AsistanSayfasi({ asistan, veri, ayar, recipes, seciliRecete, setSeciliRecete, setTab }) {
-  const { destek, sohbet, bekleyen, gonder, durdur, yeniSohbet } = asistan;
+  const { destek, sohbet, bekleyen, gonder, durdur, yeniSohbet, bilgiEkle } = asistan;
+  const secilenModel = ayar.model || VARSAYILAN_MODEL;
   const [durum, setDurum] = useState(null);
   const [girdi, setGirdi] = useState("");
   const listeRef = React.useRef(null);
   const girdiRef = React.useRef(null);
+  const anahtarYok = !!durum && !durum.anahtarVar;
 
   useEffect(() => {
     if (!destek) return;
@@ -2172,18 +2179,38 @@ function AsistanSayfasi({ asistan, veri, ayar, recipes, seciliRecete, setSeciliR
     return { metin, ozet: { kimyasal: veri.chemicals.length, recete: veri.recipes.length, parti: Math.min(veri.partiler.length, ASISTAN_PARTI_SINIRI), token: tokenTahmini(metin) } };
   };
 
+  const tamSoruYap = soru => {
+    const r = seciliRecete ? recipes.find(x => x.id === seciliRecete) : null;
+    return r ? `[Soru şu reçeteyle ilgili: ${r.kod} — ${r.ad} (${r.versiyon})]\n${soru}` : soru;
+  };
+
   const sor = async (metin) => {
     const soru = String(metin ?? girdi).trim();
     if (!soru || bekleyen) return;
-    const r = seciliRecete ? recipes.find(x => x.id === seciliRecete) : null;
-    const tamSoru = r ? `[Soru şu reçeteyle ilgili: ${r.kod} — ${r.ad} (${r.versiyon})]\n${soru}` : soru;
+    if (anahtarYok) { claudeAiSor(soru); return; }
+    const tamSoru = tamSoruYap(soru);
     setGirdi("");
-    const ok = await gonder(tamSoru, baglamFn);
+    const ok = await gonder(tamSoru, baglamFn, secilenModel);
     if (!ok) setGirdi(g => g || soru);
     setTimeout(() => girdiRef.current?.focus(), 0);
   };
 
   const yeni = () => { yeniSohbet(); setGirdi(""); setTimeout(() => girdiRef.current?.focus(), 0); };
+
+  // Ücretsiz yol: veriler + soru panoya, claude.ai tarayıcıda açılır
+  const claudeAiSor = async (metin) => {
+    const soru = String(metin ?? girdi).trim();
+    if (!soru) { girdiRef.current?.focus(); return; }
+    const tamSoru = tamSoruYap(soru);
+    const baglam = baglamOlustur(veri, ayar);
+    try {
+      await window.retanpro.asistanClaudeAi(claudeAiMetni(baglam, tamSoru));
+      setGirdi("");
+      bilgiEkle(`Sorunuz ve program verileri (~${Math.max(1, Math.round(tokenTahmini(baglam) / 1000))} bin token) panoya kopyalandı ve claude.ai tarayıcıda açıldı. Orada mesaj kutusuna tıklayıp Ctrl+V ile yapıştırın ve gönderin. Devam soruları claude.ai'deki aynı sohbette sorulabilir.`, tamSoru);
+    } catch (e) {
+      bilgiEkle("claude.ai açılamadı: " + (e?.message || e));
+    }
+  };
 
   if (!destek) {
     return (
@@ -2194,8 +2221,8 @@ function AsistanSayfasi({ asistan, veri, ayar, recipes, seciliRecete, setSeciliR
     );
   }
 
-  const anahtarYok = durum && !durum.anahtarVar;
   const ozet = sohbet.baglamOzet;
+  const sohbetModeli = modelBilgi(sohbet.model || secilenModel);
   const kisaltSoru = m => m.replace(/^\[Soru şu reçeteyle ilgili: ([^\]]+)\]\n/, "📋 $1 — ");
 
   return (
@@ -2204,16 +2231,18 @@ function AsistanSayfasi({ asistan, veri, ayar, recipes, seciliRecete, setSeciliR
         <div>
           <h1 style={s.pageTitle}>🤖 Asistan</h1>
           <p style={s.pageSub}>Reçeteler, stok ve partiler hakkında Claude'a danışın — öneriler deneme partisiyle doğrulanmalıdır</p>
+          {!anahtarYok && durum && <p style={{ fontSize: 11, color: c.dim, margin: "2px 0 0" }} data-alan="asistan-model">Model: {sohbetModeli.ad}{sohbet.model && sohbet.model !== secilenModel ? " (bu sohbet için; yeni sohbette ayardaki model kullanılır)" : ""}</p>}
         </div>
         <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-          {sohbet.maliyet > 0 && <span style={{ fontSize: 12, color: c.dim }} title="Anthropic fiyatlarına göre kaba tahmin" data-alan="asistan-maliyet">Bu sohbet: ~${sohbet.maliyet.toFixed(2)}</span>}
+          {sohbet.maliyet > 0 && <span style={{ fontSize: 12, color: c.dim }} title="Anthropic fiyatlarına göre kaba tahmin" data-alan="asistan-maliyet">Bu sohbet: ~${sohbet.maliyet.toFixed(sohbet.maliyet < 0.1 ? 3 : 2)}</span>}
           <button style={s.btnSecondary} onClick={yeni} disabled={!!bekleyen} data-alan="asistan-yeni">↺ Yeni Sohbet</button>
         </div>
       </div>
 
       {anahtarYok && (
         <div style={{ ...s.dashCard, borderColor: c.pctText + "66", marginBottom: 12 }} data-alan="asistan-anahtar-yok">
-          <b>API anahtarı girilmemiş.</b> Yönetici, <span style={{ color: c.accent, cursor: "pointer", textDecoration: "underline" }} onClick={() => setTab("ayarlar")}>Ayarlar → Yapay Zekâ Asistanı</span> bölümünden Anthropic API anahtarını girmelidir.
+          <b>Ücretsiz kullanım:</b> Sorunuzu yazıp <b>🌐 claude.ai'de Sor</b> düğmesine basın. Program verileri ve sorunuz panoya kopyalanır, claude.ai açılır; orada Ctrl+V ile yapıştırıp gönderirsiniz (claude.ai hesabınızla, ücretsiz hakkınızdan düşer).
+          <div style={{ fontSize: 12, color: c.muted, marginTop: 6 }}>Cevabın program içinde gelmesi için yönetici <span style={{ color: c.accent, cursor: "pointer", textDecoration: "underline" }} onClick={() => setTab("ayarlar")}>Ayarlar → Yapay Zekâ Asistanı</span> bölümünden bir API anahtarı girebilir (Haiku 5.5 ile ayda yaklaşık 1–2 $).</div>
         </div>
       )}
 
@@ -2223,7 +2252,7 @@ function AsistanSayfasi({ asistan, veri, ayar, recipes, seciliRecete, setSeciliR
             <p style={{ marginTop: 0 }}>Bir soru yazın veya örneklerden birini seçin. Asistan programdaki kimyasalları, stokları, reçeteleri ve son partileri görür; veri değiştiremez.</p>
             <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 10 }}>
               {ORNEK_SORULAR.map(q => (
-                <button key={q} disabled={anahtarYok} onClick={() => sor(q)} style={{ ...s.btnSm, textAlign: "left", padding: "8px 12px", whiteSpace: "normal", opacity: anahtarYok ? 0.5 : 1 }}>💬 {q}</button>
+                <button key={q} onClick={() => { if (anahtarYok) { setGirdi(q); girdiRef.current?.focus(); } else sor(q); }} style={{ ...s.btnSm, textAlign: "left", padding: "8px 12px", whiteSpace: "normal" }}>💬 {q}</button>
               ))}
             </div>
           </div>
@@ -2232,14 +2261,15 @@ function AsistanSayfasi({ asistan, veri, ayar, recipes, seciliRecete, setSeciliR
           <div key={m.id} style={{ display: "flex", justifyContent: m.rol === "kullanici" ? "flex-end" : "flex-start", marginBottom: 10 }}>
             <div data-alan={`asistan-mesaj-${m.rol}`} style={{
               maxWidth: "85%", padding: "9px 13px", borderRadius: 10, fontSize: 13,
-              background: m.rol === "kullanici" ? c.badgeBg : m.rol === "hata" ? c.dangerBg : c.card,
-              color: m.rol === "hata" ? c.dangerText : c.textSoft,
+              background: m.rol === "kullanici" ? c.badgeBg : m.rol === "hata" ? c.dangerBg : m.rol === "bilgi" ? c.infoBg : c.card,
+              color: m.rol === "hata" ? c.dangerText : m.rol === "bilgi" ? c.infoText : c.textSoft,
               border: `1px solid ${m.rol === "kullanici" ? c.primary + "55" : c.border}`,
               whiteSpace: m.rol === "kullanici" ? "pre-wrap" : "normal",
             }}>
               {m.rol === "kullanici" && kisaltSoru(m.metin)}
               {m.rol === "asistan" && <><MdMetin metin={m.metin} />{m.kesildi && <div style={{ fontSize: 11, color: c.pctText, marginTop: 6 }}>⚠ Yanıt uzunluk sınırında kesildi. "Devam et" yazabilirsiniz.</div>}</>}
               {m.rol === "hata" && <>⚠ {m.metin}</>}
+              {m.rol === "bilgi" && <>🌐 {m.metin}</>}
             </div>
           </div>
         ))}
@@ -2269,19 +2299,21 @@ function AsistanSayfasi({ asistan, veri, ayar, recipes, seciliRecete, setSeciliR
           <textarea
             ref={girdiRef}
             style={{ ...s.input, flex: 1, minHeight: 54, maxHeight: 160, resize: "vertical", marginBottom: 0 }}
-            placeholder={anahtarYok ? "Önce API anahtarı girilmeli…" : "Sorunuzu yazın… (Enter: gönder, Shift+Enter: yeni satır)"}
+            placeholder={anahtarYok ? "Sorunuzu yazın ve \"claude.ai'de Sor\" düğmesine basın… (Shift+Enter: yeni satır)" : "Sorunuzu yazın… (Enter: gönder, Shift+Enter: yeni satır)"}
             value={girdi}
-            disabled={anahtarYok}
             onChange={e => setGirdi(e.target.value)}
             onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sor(); } }}
             data-alan="asistan-girdi"
           />
-          {bekleyen
-            ? <button style={{ ...s.btnPrimary, ...s.btnDanger }} onClick={durdur} data-alan="asistan-durdur">■ Durdur</button>
-            : <button style={{ ...s.btnPrimary, ...(anahtarYok || !girdi.trim() ? { opacity: 0.5 } : {}) }} disabled={anahtarYok || !girdi.trim()} onClick={() => sor()} data-alan="asistan-gonder">Gönder ➤</button>}
+          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            {bekleyen
+              ? <button style={{ ...s.btnPrimary, ...s.btnDanger }} onClick={durdur} data-alan="asistan-durdur">■ Durdur</button>
+              : !anahtarYok && <button style={{ ...s.btnPrimary, ...(!girdi.trim() ? { opacity: 0.5 } : {}) }} disabled={!girdi.trim()} onClick={() => sor()} data-alan="asistan-gonder">Gönder ➤</button>}
+            <button style={{ ...(anahtarYok ? s.btnPrimary : s.btnSecondary), ...(!girdi.trim() ? { opacity: 0.5 } : {}), fontSize: anahtarYok ? undefined : 12 }} disabled={!girdi.trim()} onClick={() => claudeAiSor()} title="Ücretsiz: veriler ve soru panoya kopyalanır, claude.ai açılır" data-alan="asistan-claude-ai">🌐 claude.ai'de Sor</button>
+          </div>
         </div>
         <p style={{ fontSize: 11, color: c.dim, margin: "6px 0 0" }}>
-          Sorular ve yukarıdaki veriler Anthropic'e (Claude) gönderilir. Veriler sohbet başında alınır; programda değişiklik yaptıysanız "Yeni Sohbet" ile güncel verilerle başlayın.
+          Sorular ve yukarıdaki veriler Anthropic'e (Claude) gönderilir. Program içi sohbette veriler sohbet başında alınır; değişiklik yaptıysanız "Yeni Sohbet" ile güncel verilerle başlayın. "claude.ai'de Sor" her seferinde güncel verileri kopyalar.
         </p>
       </div>
     </div>
@@ -2309,7 +2341,7 @@ function AsistanAyarKarti({ yonetici, ayar, setAyar }) {
   const sil = async () => { setDurum(await api.asistanAnahtarSil()); setMesaj({ ok: true, metin: "Anahtar silindi." }); };
   const test = async () => {
     setMesgul(true); setMesaj(null);
-    const r = await api.asistanTest();
+    const r = await api.asistanTest(ayar.model || VARSAYILAN_MODEL);
     setMesgul(false);
     setMesaj({ ok: r.tamam, metin: r.mesaj });
   };
@@ -2322,7 +2354,7 @@ function AsistanAyarKarti({ yonetici, ayar, setAyar }) {
       ) : (
         <>
           <p style={{ color: c.mutedSoft, fontSize: 12, marginBottom: 10 }}>
-            Asistan için bir Anthropic API anahtarı gerekir (console.anthropic.com → API Keys). claude.ai aboneliğinden ayrıdır, kullandıkça ücretlendirilir.
+            Anahtar olmadan da Asistan sekmesindeki <b>claude.ai'de Sor</b> düğmesiyle ücretsiz kullanabilirsiniz. Cevabın program içinde gelmesi için bir Anthropic API anahtarı gerekir (console.anthropic.com → API Keys); claude.ai hesabından ayrıdır, kullandıkça ücretlendirilir.
             Anahtar <b>yalnızca bu bilgisayarda</b> şifreli saklanır, Google Drive'daki veri dosyasına yazılmaz; her bilgisayarda ayrıca girilmelidir.
           </p>
           <div style={{ fontSize: 13, marginBottom: 10 }}>
@@ -2341,6 +2373,15 @@ function AsistanAyarKarti({ yonetici, ayar, setAyar }) {
             <p style={{ color: c.mutedSoft, fontSize: 12 }}>Anahtarı yalnızca Yönetici girebilir.</p>
           )}
           {mesaj && <div style={{ fontSize: 12, marginBottom: 10, color: mesaj.ok ? c.qtyText : c.dangerText }} data-alan="asistan-ayar-mesaj">{mesaj.ok ? "✓ " : "⚠ "}{mesaj.metin}</div>}
+          <div style={{ fontSize: 13, marginBottom: 12 }}>
+            <div style={{ color: c.muted, fontSize: 12, marginBottom: 6 }}>Model (program içi cevaplar için):</div>
+            {ASISTAN_MODELLERI.map(m => (
+              <label key={m.id} style={{ display: "flex", gap: 8, alignItems: "center", cursor: yonetici ? "pointer" : "default", marginBottom: 4 }}>
+                <input type="radio" name="asistan-model" disabled={!yonetici} checked={(ayar.model || VARSAYILAN_MODEL) === m.id} onChange={() => setAyar(a => ({ ...a, model: m.id }))} data-alan={`asistan-model-${m.id}`} />
+                <b>{m.ad}</b> <span style={{ color: c.dim, fontSize: 11 }}>{m.not}</span>
+              </label>
+            ))}
+          </div>
           <div style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: 13 }}>
             <label style={{ display: "flex", gap: 8, alignItems: "center", cursor: yonetici ? "pointer" : "default" }}>
               <input type="checkbox" disabled={!yonetici} checked={!!ayar.musteriAdlari} onChange={e => setAyar(a => ({ ...a, musteriAdlari: e.target.checked }))} data-alan="asistan-musteri" />
@@ -2352,7 +2393,7 @@ function AsistanAyarKarti({ yonetici, ayar, setAyar }) {
             </label>
           </div>
           <p style={{ color: c.dim, fontSize: 11, marginTop: 10, marginBottom: 0 }}>
-            Model: {durum?.model || "claude-opus-5-6"} · Tahmini maliyet soru başına birkaç cent. API'ye gönderilen veriler varsayılan olarak model eğitiminde kullanılmaz; Anthropic bu modelde verileri 30 gün saklar.
+            Maliyetler kaba tahmindir. API'ye gönderilen veriler varsayılan olarak model eğitiminde kullanılmaz; Opus 5.6 kullanılırsa veriler 30 gün saklanır. claude.ai'de ise claude.ai hesabınızın gizlilik ayarları geçerlidir.
           </p>
         </>
       )}
@@ -2787,7 +2828,7 @@ export default function App() {
   const [customers, setCustomers] = usePersist("customers", DEMO_CUSTOMERS);
 
   // ── Yapay zekâ asistanı (sohbet sekme değişince kaybolmasın diye burada)
-  const [asistanAyar, setAsistanAyar] = usePersist("asistanAyar", { musteriAdlari: false, fiyatlar: true });
+  const [asistanAyar, setAsistanAyar] = usePersist("asistanAyar", { musteriAdlari: false, fiyatlar: true, model: VARSAYILAN_MODEL });
   const [asistanRecete, setAsistanRecete] = useState(null);
   const asistan = useAsistan();
   const asistanVeri = React.useMemo(() => ({ chemicals, recipes, partiler, suppliers, customers }), [chemicals, recipes, partiler, suppliers, customers]);

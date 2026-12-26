@@ -4,12 +4,20 @@
 // Electron safeStorage) şifrelenip kullanıcı klasörüne yazılır; Google Drive'daki
 // ortak veri dosyasına girmez.
 
-const { app, ipcMain, safeStorage } = require('electron')
+const { app, ipcMain, safeStorage, clipboard, shell } = require('electron')
 const path = require('path')
 const fs = require('fs')
 const Anthropic = require('@anthropic-ai/sdk')
 
-const MODEL = 'claude-opus-5-6'
+// İzin verilen modeller. fallback: güvenlik sınıflandırıcısı reddederse sunucu
+// tarafında uygun bir modelle yeniden deneme (Haiku'da bu özellik yok).
+const MODELLER = {
+  'claude-haiku-5-5':  { ad: 'Claude Haiku 5.5',  fallback: false },
+  'claude-sonnet-5-6': { ad: 'Claude Sonnet 5.6', fallback: true },
+  'claude-opus-5-6':   { ad: 'Claude Opus 5.6',   fallback: true },
+}
+const VARSAYILAN_MODEL = 'claude-haiku-5-5'
+const modelSec = m => (MODELLER[m] ? m : VARSAYILAN_MODEL)
 const MAX_TOKENS = 16000
 
 const anahtarYolu = () => path.join(app.getPath('userData'), 'asistan-anahtar.bin')
@@ -40,7 +48,6 @@ function durum() {
     anahtarVar: !!anahtar,
     sonDort: anahtar ? anahtar.slice(-4) : '',
     sifreli: safeStorage.isEncryptionAvailable(),
-    model: MODEL,
   }
 }
 
@@ -82,12 +89,13 @@ function kaydet() {
   })
 
   // Bağlantı testi: model bilgisini okur (token harcamaz)
-  ipcMain.handle('asistan-test', async () => {
+  ipcMain.handle('asistan-test', async (_, model) => {
     const anahtar = anahtarOku()
     if (!anahtar) return { tamam: false, mesaj: 'Önce API anahtarını kaydedin.' }
+    const mid = modelSec(model)
     try {
-      const m = await istemci(anahtar).models.retrieve(MODEL)
-      return { tamam: true, mesaj: `Bağlantı başarılı — ${m.display_name || MODEL} kullanılabilir.` }
+      const m = await istemci(anahtar).models.retrieve(mid)
+      return { tamam: true, mesaj: `Bağlantı başarılı — ${m.display_name || MODELLER[mid].ad} kullanılabilir.` }
     } catch (e) {
       return { tamam: false, mesaj: hataMesaji(e) }
     }
@@ -96,25 +104,29 @@ function kaydet() {
   // Soru sor. sistem: sohbet boyunca SABİT kalan bağlam metni (önbelleğe alınır).
   // mesajlar: API biçiminde geçmiş — asistan yanıtları ilk geldikleri gibi
   // (düşünme blokları dahil) geri gönderilir, hiç değiştirilmez.
-  ipcMain.handle('asistan-sor', async (e, { istekId, sistem, mesajlar }) => {
+  ipcMain.handle('asistan-sor', async (e, { istekId, sistem, mesajlar, model }) => {
     const anahtar = anahtarOku()
     if (!anahtar) return { tamam: false, mesaj: 'API anahtarı kayıtlı değil. Yönetici, Ayarlar → Yapay Zekâ Asistanı bölümünden girmelidir.' }
     const gonder = (veri) => { if (!e.sender.isDestroyed()) e.sender.send('asistan-akis', { istekId, ...veri }) }
 
     let stream
     try {
-      stream = istemci(anahtar).beta.messages.stream({
-        model: MODEL,
+      const mid = modelSec(model)
+      const istek = {
+        model: mid,
         max_tokens: MAX_TOKENS,
         thinking: { type: 'adaptive' },
         output_config: { effort: 'medium' },
         cache_control: { type: 'ephemeral' },
-        // Güvenlik sınıflandırıcısı bir isteği reddederse sunucu uygun bir modelle yeniden dener
-        betas: ['server-side-fallback-2026-07-01'],
-        fallbacks: 'default',
         system: sistem,
         messages: mesajlar,
-      })
+      }
+      if (MODELLER[mid].fallback) {
+        // Güvenlik sınıflandırıcısı bir isteği reddederse sunucu uygun bir modelle yeniden dener
+        istek.betas = ['server-side-fallback-2026-07-01']
+        istek.fallbacks = 'default'
+      }
+      stream = istemci(anahtar).beta.messages.stream(istek)
       aktifAkislar.set(istekId, stream)
 
       for await (const olay of stream) {
@@ -144,6 +156,13 @@ function kaydet() {
     } finally {
       aktifAkislar.delete(istekId)
     }
+  })
+
+  // Ücretsiz yol: metni panoya kopyala ve claude.ai'yi varsayılan tarayıcıda aç
+  ipcMain.handle('asistan-claude-ai', async (_, metin) => {
+    clipboard.writeText(String(metin || ''))
+    await shell.openExternal('https://claude.ai/new')
+    return true
   })
 
   ipcMain.handle('asistan-durdur', (_, istekId) => {

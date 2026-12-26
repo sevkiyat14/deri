@@ -32,8 +32,9 @@ contextBridge.exposeInMainWorld('retanpro', {
   asistanDurum:         () => ipcRenderer.invoke('asistan-durum'),
   asistanAnahtarKaydet: (anahtar) => ipcRenderer.invoke('asistan-anahtar-kaydet', anahtar),
   asistanAnahtarSil:    () => ipcRenderer.invoke('asistan-anahtar-sil'),
-  asistanTest:          () => ipcRenderer.invoke('asistan-test'),
-  asistanSor:           (istekId, sistem, mesajlar) => ipcRenderer.invoke('asistan-sor', { istekId, sistem, mesajlar }),
+  asistanTest:          (model) => ipcRenderer.invoke('asistan-test', model),
+  asistanSor:           (istekId, sistem, mesajlar, model) => ipcRenderer.invoke('asistan-sor', { istekId, sistem, mesajlar, model }),
+  asistanClaudeAi:      (metin) => ipcRenderer.invoke('asistan-claude-ai', metin),
   asistanDurdur:        (istekId) => ipcRenderer.invoke('asistan-durdur', istekId),
   onAsistanAkis: (cb) => {
     const fn = (_, veri) => cb(veri)
